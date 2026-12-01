@@ -17,6 +17,7 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 //
 #include "ui/xemu-widescreen.h"
+#include "ui/xemu-stereo.h"
 #include "gl-helpers.hh"
 #include "common.hh"
 #include "data/controller_mask.png.h"
@@ -1687,6 +1688,12 @@ void RenderFramebuffer(uintptr_t tex, int width, int height, bool flip,
 
 static float GetDisplayAspectRatio(int width, int height)
 {
+    if (xemu_stereo_enabled()) {
+        return xemu_stereo_get().mode ==
+                       CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_SBS ?
+                   32.0f / 9.0f :
+                   16.0f / 9.0f;
+    }
     switch (g_config.display.ui.aspect_ratio) {
     case CONFIG_DISPLAY_UI_ASPECT_RATIO_NATIVE:
         return (float)width/(float)height;
@@ -1731,11 +1738,13 @@ void RenderFramebuffer(uintptr_t tex, int width, int height, bool flip,
     GetFramebufferTexDims(tex, &tw, &th);
 
     // Calculate scaling factors
-    if (g_config.display.ui.fit == CONFIG_DISPLAY_UI_FIT_STRETCH) {
+    if (!xemu_stereo_enabled() &&
+        g_config.display.ui.fit == CONFIG_DISPLAY_UI_FIT_STRETCH) {
         // Stretch to fit
         scale[0] = 1.0;
         scale[1] = 1.0;
-    } else if (g_config.display.ui.fit == CONFIG_DISPLAY_UI_FIT_CENTER) {
+    } else if (!xemu_stereo_enabled() &&
+               g_config.display.ui.fit == CONFIG_DISPLAY_UI_FIT_CENTER) {
         // Centered
         float t_ratio = GetDisplayAspectRatio(tw, th);
         scale[0] = t_ratio*(float)th/(float)width;
@@ -1770,6 +1779,8 @@ static bool RenderFramebufferToRgb(uintptr_t tex, bool flip,
     }
 
     width = height * GetDisplayAspectRatio(width, height);
+    if (xemu_stereo_enabled())
+        width = (width + 1) & ~1;
 
     if (!max_width) max_width = width;
     if (!max_height) max_height = height;

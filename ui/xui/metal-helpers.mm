@@ -29,6 +29,7 @@
 #include <stdlib.h>
 
 #include "metal-helpers.hh"
+#include "ui/xemu-stereo.h"
 #include "stb_image.h"
 
 #include "imgui.h"
@@ -145,10 +146,17 @@ fragment float4 mask_fs(VSOut in [[stage_in]],
 // one packed uint per entry (r at bits 0-7, g 8-15, b 16-23).
 fragment float4 gamma_fs(VSOut in [[stage_in]],
                          constant uint *palette [[buffer(0)]],
+                         constant uint &stereo [[buffer(1)]],
                          texture2d<float> tex [[texture(0)]],
                          sampler smp [[sampler(0)]])
 {
-    float4 col = tex.sample(smp, in.texcoord);
+    float2 uv = in.texcoord;
+    if (stereo) {
+        float eye = uv.x < 0.5 ? 0.0 : 0.5;
+        float half_texel = 0.5 / float(tex.get_width());
+        uv.x = clamp(uv.x, eye + half_texel, eye + 0.5 - half_texel);
+    }
+    float4 col = tex.sample(smp, uv);
     uint r = (palette[uint(clamp(col.r, 0.0, 1.0) * 255.0)] >> 0) & 0xffu;
     uint g = (palette[uint(clamp(col.g, 0.0, 1.0) * 255.0)] >> 8) & 0xffu;
     uint b = (palette[uint(clamp(col.b, 0.0, 1.0) * 255.0)] >> 16) & 0xffu;
@@ -171,8 +179,9 @@ struct ScalerUniforms {
     float pad2;
 };
 
-static float4 scaler_tap(texture2d<float> tex, int2 p, int2 isz)
+static float4 scaler_tap(texture2d<float> tex, int2 p, int2 isz, int eye)
 {
+    if (eye >= 0) p.x = clamp(p.x, eye * isz.x / 2, (eye + 1) * isz.x / 2 - 1);
     return tex.read(uint2(clamp(p, int2(0), isz - 1)));
 }
 
@@ -228,24 +237,25 @@ fragment float4 fsr_easu_fs(VSOut in [[stage_in]],
                             texture2d<float> tex [[texture(0)]])
 {
     int2 isz = int2(u.in_size);
+    int eye = u.pad0 > 0.5 ? (in.texcoord.x < 0.5 ? 0 : 1) : -1;
     float2 pp = in.texcoord * u.in_size - 0.5;
     float2 fp = floor(pp);
     pp -= fp;
     int2 i0 = int2(fp);
 
-    float3 b = scaler_tap(tex, i0 + int2( 0, -1), isz).rgb;
-    float3 c = scaler_tap(tex, i0 + int2( 1, -1), isz).rgb;
-    float3 e = scaler_tap(tex, i0 + int2(-1,  0), isz).rgb;
-    float4 f4 = scaler_tap(tex, i0, isz);
+    float3 b = scaler_tap(tex, i0 + int2( 0, -1), isz, eye).rgb;
+    float3 c = scaler_tap(tex, i0 + int2( 1, -1), isz, eye).rgb;
+    float3 e = scaler_tap(tex, i0 + int2(-1,  0), isz, eye).rgb;
+    float4 f4 = scaler_tap(tex, i0, isz, eye);
     float3 f = f4.rgb;
-    float3 g = scaler_tap(tex, i0 + int2( 1,  0), isz).rgb;
-    float3 h = scaler_tap(tex, i0 + int2( 2,  0), isz).rgb;
-    float3 i = scaler_tap(tex, i0 + int2(-1,  1), isz).rgb;
-    float3 j = scaler_tap(tex, i0 + int2( 0,  1), isz).rgb;
-    float3 k = scaler_tap(tex, i0 + int2( 1,  1), isz).rgb;
-    float3 l = scaler_tap(tex, i0 + int2( 2,  1), isz).rgb;
-    float3 n = scaler_tap(tex, i0 + int2( 0,  2), isz).rgb;
-    float3 o = scaler_tap(tex, i0 + int2( 1,  2), isz).rgb;
+    float3 g = scaler_tap(tex, i0 + int2( 1,  0), isz, eye).rgb;
+    float3 h = scaler_tap(tex, i0 + int2( 2,  0), isz, eye).rgb;
+    float3 i = scaler_tap(tex, i0 + int2(-1,  1), isz, eye).rgb;
+    float3 j = scaler_tap(tex, i0 + int2( 0,  1), isz, eye).rgb;
+    float3 k = scaler_tap(tex, i0 + int2( 1,  1), isz, eye).rgb;
+    float3 l = scaler_tap(tex, i0 + int2( 2,  1), isz, eye).rgb;
+    float3 n = scaler_tap(tex, i0 + int2( 0,  2), isz, eye).rgb;
+    float3 o = scaler_tap(tex, i0 + int2( 1,  2), isz, eye).rgb;
 
     float bL = fsr_luma(b), cL = fsr_luma(c), eL = fsr_luma(e), fL = fsr_luma(f);
     float gL = fsr_luma(g), hL = fsr_luma(h), iL = fsr_luma(i), jL = fsr_luma(j);
@@ -298,14 +308,15 @@ fragment float4 fsr_rcas_fs(VSOut in [[stage_in]],
                             texture2d<float> tex [[texture(0)]])
 {
     int2 isz = int2(u.in_size);
+    int eye = u.pad0 > 0.5 ? (in.texcoord.x < 0.5 ? 0 : 1) : -1;
     int2 ip = int2(in.texcoord * u.in_size);
 
-    float3 b = scaler_tap(tex, ip + int2( 0, -1), isz).rgb;
-    float3 d = scaler_tap(tex, ip + int2(-1,  0), isz).rgb;
-    float4 e4 = scaler_tap(tex, ip, isz);
+    float3 b = scaler_tap(tex, ip + int2( 0, -1), isz, eye).rgb;
+    float3 d = scaler_tap(tex, ip + int2(-1,  0), isz, eye).rgb;
+    float4 e4 = scaler_tap(tex, ip, isz, eye);
     float3 e = e4.rgb;
-    float3 f = scaler_tap(tex, ip + int2( 1,  0), isz).rgb;
-    float3 h = scaler_tap(tex, ip + int2( 0,  1), isz).rgb;
+    float3 f = scaler_tap(tex, ip + int2( 1,  0), isz, eye).rgb;
+    float3 h = scaler_tap(tex, ip + int2( 0,  1), isz, eye).rgb;
 
     float3 mn4 = min(min(b, d), min(f, h));
     float3 mx4 = max(max(b, d), max(f, h));
@@ -340,6 +351,7 @@ fragment float4 lanczos_fs(VSOut in [[stage_in]],
                            texture2d<float> tex [[texture(0)]])
 {
     int2 isz = int2(u.in_size);
+    int eye = u.pad0 > 0.5 ? (in.texcoord.x < 0.5 ? 0 : 1) : -1;
     float2 pp = in.texcoord * u.in_size - 0.5;
     float2 fp = floor(pp);
     float2 f = pp - fp;
@@ -355,15 +367,15 @@ fragment float4 lanczos_fs(VSOut in [[stage_in]],
     for (int y = 0; y < 6; y++) {
         for (int x = 0; x < 6; x++) {
             float w = wx[x] * wy[y];
-            acc += scaler_tap(tex, i0 + int2(x - 2, y - 2), isz) * w;
+            acc += scaler_tap(tex, i0 + int2(x - 2, y - 2), isz, eye) * w;
             wsum += w;
         }
     }
     float4 c = acc / wsum;
-    float4 a = scaler_tap(tex, i0, isz);
-    float4 b = scaler_tap(tex, i0 + int2(1, 0), isz);
-    float4 d = scaler_tap(tex, i0 + int2(0, 1), isz);
-    float4 e = scaler_tap(tex, i0 + int2(1, 1), isz);
+    float4 a = scaler_tap(tex, i0, isz, eye);
+    float4 b = scaler_tap(tex, i0 + int2(1, 0), isz, eye);
+    float4 d = scaler_tap(tex, i0 + int2(0, 1), isz, eye);
+    float4 e = scaler_tap(tex, i0 + int2(1, 1), isz, eye);
     float4 mn = min(min(a, b), min(d, e));
     float4 mx = max(max(a, b), max(d, e));
     return clamp(c, mn, mx);
@@ -386,6 +398,7 @@ fragment float4 bicubic_fs(VSOut in [[stage_in]],
                            texture2d<float> tex [[texture(0)]])
 {
     int2 isz = int2(u.in_size);
+    int eye = u.pad0 > 0.5 ? (in.texcoord.x < 0.5 ? 0 : 1) : -1;
     float2 pp = in.texcoord * u.in_size - 0.5;
     float2 fp = floor(pp);
     float2 f = pp - fp;
@@ -397,7 +410,7 @@ fragment float4 bicubic_fs(VSOut in [[stage_in]],
         float wy = catmull_rom(float(y) - f.y);
         for (int x = -1; x <= 2; x++) {
             float w = catmull_rom(float(x) - f.x) * wy;
-            acc += scaler_tap(tex, i0 + int2(x, y), isz) * w;
+            acc += scaler_tap(tex, i0 + int2(x, y), isz, eye) * w;
             wsum += w;
         }
     }
@@ -1149,6 +1162,8 @@ static void render_framebuffer_to(id<MTLRenderCommandEncoder> enc,
     [enc setVertexBytes:&vu length:sizeof(vu) atIndex:0];
     [enc setFragmentBytes:palette_packed length:sizeof(palette_packed)
                   atIndex:0];
+    uint32_t stereo = xemu_stereo_enabled();
+    [enc setFragmentBytes:&stereo length:sizeof(stereo) atIndex:1];
     [enc setFragmentTexture:t atIndex:0];
     [enc setFragmentSamplerState:(nearest ? g_sampler_nearest
                                           : g_sampler_linear)
@@ -1186,6 +1201,7 @@ static void render_scaler_to(id<MTLRenderCommandEncoder> enc,
     su.out_size[0] = out_w;
     su.out_size[1] = out_h;
     su.sharpness = sharpness;
+    su.pad0 = xemu_stereo_enabled();
 
     [enc setRenderPipelineState:get_pipeline(kind, MetalBlendMode::None, fmt)];
     [enc setVertexBytes:&vu length:sizeof(vu) atIndex:0];
@@ -1342,7 +1358,10 @@ bool MetalRenderFramebufferToRgb(uintptr_t tex, bool flip, int width,
                                     height:height
                                  mipmapped:NO];
     td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-    td.storageMode = MTLStorageModeShared;
+    // Stereo is enabled only on Intel macOS. Its textures need managed
+    // storage and an explicit GPU-to-CPU synchronization on AMD GPUs.
+    bool stereo_readback = xemu_stereo_enabled();
+    td.storageMode = stereo_readback ? MTLStorageModeManaged : MTLStorageModeShared;
     id<MTLTexture> target = [g_dev newTextureWithDescriptor:td];
     if (!target) {
         return false;
@@ -1396,6 +1415,11 @@ bool MetalRenderFramebufferToRgb(uintptr_t tex, bool flip, int width,
      */
     render_framebuffer_to(enc, FMT_RGBA, true, tex, !flip, scale, false);
     [enc endEncoding];
+    if (stereo_readback) {
+        id<MTLBlitCommandEncoder> blit = [cb blitCommandEncoder];
+        [blit synchronizeResource:target];
+        [blit endEncoding];
+    }
     [cb commit];
     [cb waitUntilCompleted];
 

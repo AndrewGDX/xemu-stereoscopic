@@ -239,6 +239,75 @@ input:
           default: false
 
 display:
+  stereoscopy:
+    mode:
+      type: enum
+      values: ['off', half_sbs, full_sbs]
+      default: half_sbs
+    dominant_eye:
+      type: enum
+      values: [none, left, right]
+      default: none
+    swap_eyes: bool
+    separation:
+      type: number
+      default: 20.0
+    convergence:
+      type: number
+      default: 20.0
+    ui_detection:
+      type: enum
+      values: ['off', safe, advanced, unsafe]
+      default: safe
+    ui_depth: number
+    second_layer_parallax: number
+    ui_threshold: number
+    placement:
+      type: enum
+      values: [left, center, right]
+      default: left
+    shift: number
+    tilt: number
+    vignette_size:
+      type: number
+      default: 0.13
+    vignette_x:
+      type: number
+      default: 0.75
+    vignette_y:
+      type: number
+      default: 0.5
+    extend_edges: bool
+    extend_border: number
+    cut_offset: number
+    vignette_offset: number
+    enable_auto_gamma: bool
+    contrast_intensity:
+      type: number
+      default: 0.92
+    midpoint_focus:
+      type: number
+      default: 2.0
+    contrast_midpoint:
+      type: number
+      default: 0.5
+    gamma_comp_strength:
+      type: number
+      default: 1.0
+    enable_luminance_blend: bool
+    opacity:
+      type: number
+      default: 0.22
+    midpoint_focus2:
+      type: number
+      default: 8.0
+    luminance_midpoint:
+      type: number
+      default: 0.5
+    enable_levels: bool
+    black_level: number
+    white_level: number
+    temperature: number
   renderer:
     type: enum
     values: ["NULL", OPENGL, VULKAN]

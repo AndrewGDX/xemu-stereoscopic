@@ -49,6 +49,7 @@ typedef struct ProgrammableVshState {
 } ProgrammableVshState;
 
 typedef struct {
+    bool stereo;
     float surface_scale_factor;  // FIXME: Remove
 
     uint16_t compressed_attrs;
@@ -97,7 +98,10 @@ void pgraph_glsl_set_vsh_state(PGRAPHState *pg, VshState *state);
     DECL(S, specularParams, vec3, 1)                         \
     DECL(S, specularParamsBack, vec3, 1)                     \
     DECL(S, surfaceSize, vec2, 1)                            \
-    DECL(S, vshCarryFog, vec4, 1)
+    DECL(S, vshCarryFog, vec4, 1)                            \
+    DECL(S, stereoParams, vec4, 1)                           \
+    DECL(S, stereoUI, vec4, 1)                               \
+    DECL(S, stereoDraw, vec4, 1)
 
 DECL_UNIFORM_TYPES(VshUniform, VSH_UNIFORM_DECL_X)
 

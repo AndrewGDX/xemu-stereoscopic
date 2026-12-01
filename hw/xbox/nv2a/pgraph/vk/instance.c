@@ -836,6 +836,7 @@ static bool create_logical_device(PGRAPHState *pg, Error **errp)
         // Vulkan to initialize on Apple Silicon.
 #ifdef __APPLE__
 // TODO: MoltenVK Fix: change this when there's a better solution for MoltenVK.
+        F(multiViewport, false),
         F(depthClamp, true),
         F(fillModeNonSolid, false),
         F(geometryShader, false),
@@ -921,27 +922,36 @@ static bool create_logical_device(PGRAPHState *pg, Error **errp)
      * export time, with fallback to the synchronous aux fence.
      */
     r->timeline_semaphore_enabled = false;
-    VkPhysicalDeviceTimelineSemaphoreFeatures timeline_features = {
-        .sType =
-            VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES,
+    VkPhysicalDeviceVulkan12Features features12 = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
     };
     if (r->vk_api_version >= VK_API_VERSION_1_2) {
-        VkPhysicalDeviceTimelineSemaphoreFeatures query = {
-            .sType =
-                VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES,
+        VkPhysicalDeviceVulkan12Features query = {
+            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
         };
         VkPhysicalDeviceFeatures2 features2 = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
             .pNext = &query,
         };
         vkGetPhysicalDeviceFeatures2(r->physical_device, &features2);
-        if (query.timelineSemaphore == VK_TRUE) {
-            timeline_features.timelineSemaphore = VK_TRUE;
-            timeline_features.pNext = next_struct;
-            next_struct = &timeline_features;
-            r->timeline_semaphore_enabled = true;
-        }
+        features12.timelineSemaphore = query.timelineSemaphore;
+        r->timeline_semaphore_enabled = query.timelineSemaphore;
+#if defined(__APPLE__) && defined(__x86_64__)
+        r->supports_stereo =
+            query.shaderOutputViewportIndex &&
+            r->enabled_physical_device_features.multiViewport &&
+            r->device_props.limits.maxViewports >= 2 &&
+            r->device_props.limits.maxPushConstantsSize >= 256;
+        features12.shaderOutputViewportIndex = r->supports_stereo;
+#endif
+        features12.pNext = next_struct;
+        next_struct = &features12;
     }
+    xemu_stereo_set_available(
+        r->supports_stereo,
+        "Stereo requires Intel macOS, Vulkan 1.2 and vertex viewport output");
+    r->stereo = xemu_stereo_get();
+    r->stereo_enabled = r->supports_stereo && r->stereo.mode;
 
     /*
      * On Vulkan 1.3 and later glsl.c compiles for SPIR-V 1.6
@@ -1563,6 +1573,8 @@ void pgraph_vk_init_instance(PGRAPHState *pg, Error **errp)
 void pgraph_vk_finalize_instance(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
+
+    xemu_stereo_set_available(false, NULL);
 
     if (r->allocator != VK_NULL_HANDLE) {
         vmaDestroyAllocator(r->allocator);

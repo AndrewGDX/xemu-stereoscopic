@@ -1,0 +1,92 @@
+/* Optional stereoscopic presentation. SPDX-License-Identifier: GPL-2.0-or-later
+ */
+#include "qemu/osdep.h"
+#include "qemu/atomic.h"
+#include "xemu-settings.h"
+#include "xemu-notifications.h"
+#include "xemu-stereo.h"
+#include <math.h>
+
+static GMutex settings_lock;
+static XemuStereoSettings settings;
+static bool available;
+static bool capture_input;
+/* Reasons are static strings so readers never retain a freed message. */
+static const char *unavailable_reason = "Requires Intel macOS and Vulkan";
+
+static float finite_clamp(double value, float lo, float hi)
+{
+    return isfinite(value) ? MIN(MAX(value, lo), hi) : MIN(MAX(0, lo), hi);
+}
+
+void xemu_stereo_publish(void)
+{
+    g_mutex_lock(&settings_lock);
+    settings.generation++;
+    settings.mode = g_config.display.stereoscopy.mode;
+    settings.dominant_eye = g_config.display.stereoscopy.dominant_eye;
+    settings.swap_eyes = g_config.display.stereoscopy.swap_eyes;
+    settings.ui_detection = g_config.display.stereoscopy.ui_detection;
+    settings.separation =
+        finite_clamp(g_config.display.stereoscopy.separation, 0, 100) / 1000;
+    settings.convergence =
+        finite_clamp(g_config.display.stereoscopy.convergence, 0, 1000) / 100;
+    settings.ui_depth =
+        finite_clamp(g_config.display.stereoscopy.ui_depth, -100, 100) / 100;
+    settings.second_layer_parallax =
+        finite_clamp(g_config.display.stereoscopy.second_layer_parallax, -100,
+                     100) /
+        100;
+    settings.ui_threshold =
+        finite_clamp(g_config.display.stereoscopy.ui_threshold, 0, 1000) / 1000;
+#define X(name, label, lo, hi)                \
+    settings.effects[XEMU_STEREO_FX_##name] = \
+        finite_clamp(g_config.display.stereoscopy.name, lo, hi);
+    XEMU_STEREO_EFFECTS(X)
+#undef X
+    g_mutex_unlock(&settings_lock);
+}
+
+XemuStereoSettings xemu_stereo_get(void)
+{
+    g_mutex_lock(&settings_lock);
+    XemuStereoSettings result = settings;
+    g_mutex_unlock(&settings_lock);
+    return result;
+}
+
+void xemu_stereo_set_available(bool value, const char *reason)
+{
+    if (!value && qatomic_read(&available) && reason) {
+        xemu_queue_notification(reason);
+    }
+    if (reason) {
+        qatomic_set(&unavailable_reason, reason);
+    }
+    qatomic_set(&available, value);
+}
+
+bool xemu_stereo_available(void)
+{
+    return qatomic_read(&available);
+}
+
+const char *xemu_stereo_unavailable_reason(void)
+{
+    return qatomic_read(&unavailable_reason);
+}
+
+bool xemu_stereo_enabled(void)
+{
+    return xemu_stereo_available() && xemu_stereo_get().mode != 0;
+}
+
+bool xemu_stereo_capture_input(void)
+{
+    return qatomic_read(&capture_input);
+}
+
+void xemu_stereo_set_capture_input(bool capture)
+{
+    qatomic_set(&capture_input, capture);
+}

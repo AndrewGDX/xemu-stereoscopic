@@ -16,6 +16,7 @@ vk_sources = files(
 	'renderer.c',
 	'reports.c',
 	'shaders.c',
+	'stereo.c',
 	'surface-compute.c',
 	'surface.c',
 	'texture.c',
@@ -23,6 +24,11 @@ vk_sources = files(
 	)
 
 vk_deps = [volk, libglslang, vma, vulkan, spirv_reflect]
+
+vk_sources += custom_target('stereo-display-frag.h',
+  input: files('stereo-display.frag'),
+  output: 'stereo-display-frag.h',
+  command: [shaderinclude, '@INPUT@'], capture: true)
 
 # The pipeline prewarm's manifest schema (prewarm.c): the key headers' hash
 vk_sources += custom_target('nv2a-key-schema.h',

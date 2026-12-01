@@ -58,6 +58,7 @@
 #include "xui/xemu-hud.h"
 #include "xemu-input.h"
 #include "xemu-trace-record.h"
+#include "xemu-stereo.h"
 #include "xemu-settings.h"
 #include "xemu-snapshots.h"
 #include "xemu-loadvm-pads.h"
@@ -217,6 +218,15 @@ __declspec(dllexport) DWORD NvOptimusEnablement = 1;
 
 static int num_outputs;
 static struct xemu_console *scon_list;
+
+void xemu_release_guest_keys(void)
+{
+    for (int i = 0; i < num_outputs; i++) {
+        if (scon_list[i].kbd) {
+            qkbd_state_lift_all_keys(scon_list[i].kbd);
+        }
+    }
+}
 static SDL_Surface *guest_sprite_surface;
 static int gui_grab; /* if true, all keyboard/mouse events are grabbed */
 static bool alt_grab;
@@ -2339,11 +2349,13 @@ static void poll_events(struct xemu_console *scon)
 
         switch (ev->type) {
         case SDL_EVENT_KEY_DOWN:
-            if (kbd) break;
+            if (kbd || xemu_stereo_capture_input())
+                break;
             handle_keydown(ev);
             break;
         case SDL_EVENT_KEY_UP:
-            if (kbd) break;
+            if (kbd || xemu_stereo_capture_input())
+                break;
             handle_keyup(ev);
             break;
         case SDL_EVENT_QUIT:

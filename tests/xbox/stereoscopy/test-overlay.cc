@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include "ui/xui/common.hh"
+#include "ui/xui/stereo-overlay.hh"
+#include "ui/xui/viewport-manager.hh"
+#include "ui/xui/xemu-hud.h"
+#include "ui/xemu-input.h"
+#include "ui/xemu-stereo.h"
+#include "ui/xemu-notifications.h"
+
+struct config g_config;
+ControllerState *bound_controllers[4];
+ViewportManager g_viewport_mgr;
+static SDL_Window *window;
+static int saves, renders;
+void xemu_release_guest_keys()
+{
+}
+
+ViewportManager::ViewportManager() : m_scale(1), m_pixel_density(1)
+{
+}
+SDL_Window *xemu_get_window()
+{
+    return window;
+}
+void xemu_settings_save()
+{
+    saves++;
+}
+void xemu_queue_notification(const char *)
+{
+}
+void xemu_input_update_sdl_controller_state(ControllerState *)
+{
+}
+void xemu_input_update_sdl_kbd_controller_state(ControllerState *)
+{
+}
+void nv2a_set_surface_scale_factor(float value)
+{
+    g_config.display.quality.surface_scale = value;
+}
+
+static void check_pair(ImDrawData *data)
+{
+    g_assert_true(data->Valid);
+    g_assert_cmpint(data->CmdLists.Size, >, 0);
+    g_assert_cmpint(data->CmdLists.Size % 2, ==, 0);
+    int half = data->CmdLists.Size / 2;
+    for (int i = 0; i < half; i++) {
+        ImDrawList *left = data->CmdLists[i], *right = data->CmdLists[i + half];
+        g_assert_cmpint(left->VtxBuffer.Size, ==, right->VtxBuffer.Size);
+        for (int j = 0; j < left->VtxBuffer.Size; j++) {
+            g_assert_cmpfloat_with_epsilon(right->VtxBuffer[j].pos.x -
+                                               left->VtxBuffer[j].pos.x,
+                                           840, 0.001);
+            g_assert_cmpfloat_with_epsilon(right->VtxBuffer[j].pos.y,
+                                           left->VtxBuffer[j].pos.y, 0.001);
+        }
+    }
+    renders++;
+}
+
+int main(int argc, char **argv)
+{
+    g_test_init(&argc, &argv, NULL);
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    g_assert_true(SDL_Init(SDL_INIT_VIDEO));
+    window = SDL_CreateWindow("stereo test", 1680, 945, SDL_WINDOW_HIDDEN);
+    g_assert_nonnull(window);
+    ImGui::CreateContext();
+    ImGuiIO &io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.DisplaySize = ImVec2(1680, 945);
+    io.DeltaTime = 1.0f / 60;
+    unsigned char *pixels;
+    int width, height;
+    io.Fonts->GetTexDataAsRGBA32(&pixels, &width, &height);
+    io.Fonts->SetTexID((ImTextureID)1);
+    g_config.display.stereoscopy.mode =
+        CONFIG_DISPLAY_STEREOSCOPY_MODE_HALF_SBS;
+    g_config.display.quality.surface_scale = 1;
+    xemu_stereo_publish();
+    xemu_stereo_set_available(true, nullptr);
+    SDL_Event chord = {};
+    chord.type = SDL_EVENT_KEY_DOWN;
+    chord.key.scancode = SDL_SCANCODE_F1;
+    chord.key.mod = SDL_KMOD_CTRL | SDL_KMOD_SHIFT;
+    g_assert_true(StereoOverlayProcessEvent(&chord));
+    g_assert_true(StereoOverlayOpen());
+    g_assert_true(xemu_stereo_capture_input());
+    for (int frame = 0; frame < 4; frame++) {
+        ImGui::NewFrame();
+        ImGui::Render();
+        if (frame == 2) {
+            g_config.display.stereoscopy.mode =
+                CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_SBS;
+            xemu_stereo_publish();
+        }
+        StereoOverlayUpdate();
+        StereoOverlayRender(check_pair);
+        g_assert_cmpint(saves, ==, 0);
+    }
+    g_assert_cmpint(renders, ==, 4);
+    StereoOverlayProcessEvent(&chord);
+    g_assert_false(StereoOverlayOpen());
+    g_assert_cmpint(saves, ==, 1);
+    StereoOverlayUpdate();
+    g_assert_false(xemu_stereo_capture_input());
+    StereoOverlayShutdown();
+    ImGui::DestroyContext();
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    g_print("overlay: paired draw data, half/full layouts, input capture and "
+            "deferred save passed\n");
+}

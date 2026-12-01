@@ -23,6 +23,7 @@ xemu_ss.add(files(
   'scene-manager.cc',
   'scene.cc',
   'snapshot-manager.cc',
+  'stereo-overlay.cc',
   'viewport-manager.cc',
   'welcome.cc',
   'widgets.cc',

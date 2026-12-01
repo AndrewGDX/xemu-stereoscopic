@@ -1,0 +1,18 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+struct Input {
+    float4 position : POSITION;
+    float4 color : DIFFUSE;
+};
+struct Output {
+    float4 position : POSITION;
+    float4 color : COLOR;
+};
+Output main(Input input)
+{
+    Output output;
+    output.position =
+        float4(input.position.xy * float2(320, -240) + float2(320, 240),
+               input.position.z * 65536, input.position.w);
+    output.color = input.color;
+    return output;
+}

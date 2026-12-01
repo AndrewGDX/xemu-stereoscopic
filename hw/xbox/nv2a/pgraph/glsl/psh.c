@@ -804,12 +804,14 @@ static void apply_convolution_filter(const struct PixelShader *ps, MString *vars
     const char *tex_remap = ps->state->rect_tex[tex] ? normalize_tex_coords : "";
 
     mstring_append_fmt(vars,
-        "vec4 t%d = vec4(0.0);\n"
-        "for (int i = 0; i < 9; i++) {\n"
-        "    vec3 texCoordDelta = vec3(convolution3x3[i], 0);\n"
-        "    texCoordDelta.xy /= textureSize(texSamp%d, 0);\n"
-        "    t%d += textureProj(texSamp%d, %s(pT%d.xyw) + texCoordDelta) * gaussian3x3[i];\n"
-        "}\n", tex, tex, tex, tex, tex_remap, tex);
+                       "vec4 t%d = vec4(0.0);\n"
+                       "for (int i = 0; i < 9; i++) {\n"
+                       "    vec3 texCoordDelta = vec3(convolution3x3[i], 0);\n"
+                       "    texCoordDelta.xy /= texSize%d();\n"
+                       "    t%d += textureProj(texSamp%d, %s(pT%d.xyw) + "
+                       "texCoordDelta) * gaussian3x3[i];\n"
+                       "}\n",
+                       tex, tex, tex, tex, tex_remap, tex);
 }
 
 static void define_colorkey_comparator(MString *preflight)
@@ -830,6 +832,11 @@ static MString* psh_convert(struct PixelShader *ps)
     MString *preflight = mstring_new();
     pgraph_glsl_get_vtx_header(preflight, ps->opts.vulkan,
                              ps->state->smooth_shading, true, false, false);
+
+    if (ps->state->stereo) {
+        mstring_append(preflight,
+                       "layout(location = 13) flat in int stereoEye;\n");
+    }
 
     if (ps->opts.vulkan) {
         mstring_append_fmt(
@@ -863,6 +870,13 @@ static MString* psh_convert(struct PixelShader *ps)
 
     if (ps->opts.vulkan) {
         mstring_append(preflight, "};\n");
+    }
+
+    if (ps->state->stereo) {
+        mstring_append(preflight, "vec4 stereoFragmentCoordinate() {\n"
+                                  "  vec4 p = gl_FragCoord; p.x -= "
+                                  "float(stereoEye) * stereoWidth; return p;\n"
+                                  "}\n");
     }
 
     const char *dotmap_funcs[] = {
@@ -1412,6 +1426,43 @@ static MString* psh_convert(struct PixelShader *ps)
                                    "layout(set = 1, binding = %d) ", i);
             }
             mstring_append_fmt(preflight, "uniform %s texSamp%d;\n", sampler_type, i);
+            mstring_append_fmt(
+                preflight,
+                "ivec2 texSize%d() { ivec2 s = textureSize(texSamp%d, 0)%s; "
+                "return ivec2(s.x/%d, s.y); }\n",
+                i, i,
+                !strcmp(sampler_type, "sampler3D") ? ".xy" : "",
+                (ps->state->stereo_tex & (1 << i)) ? 2 : 1);
+            if (ps->state->stereo_tex & (1 << i)) {
+                const char *type =
+                    !strcmp(sampler_type, "usampler2D") ? "uvec4" : "vec4";
+                mstring_append_fmt(preflight, "%s stereoTex%d(vec2 p) {\n",
+                                   type, i);
+                if (ps->state->stereo_address[i] ==
+                    NV_PGRAPH_TEXADDRESS0_ADDRU_WRAP) {
+                    mstring_append(preflight, "p.x = fract(p.x);\n");
+                } else if (ps->state->stereo_address[i] ==
+                           NV_PGRAPH_TEXADDRESS0_ADDRU_MIRROR) {
+                    mstring_append(preflight,
+                                   "p.x = 1.0 - abs(mod(p.x, 2.0) - 1.0);\n");
+                } else if (ps->state->stereo_address[i] ==
+                           NV_PGRAPH_TEXADDRESS0_ADDRU_BORDER) {
+                    mstring_append_fmt(preflight,
+                                       "if (p.x < 0.0 || p.x > 1.0) return "
+                                       "texture(texSamp%d, vec2(-1.0, p.y));\n",
+                                       i);
+                }
+                mstring_append_fmt(preflight,
+                                   "float edge = 0.5 / float(texSize%d().x);\n"
+                                   "p.x = (clamp(p.x, edge, 1.0-edge) + "
+                                   "float(stereoEye)) * 0.5;\n"
+                                   "return texture(texSamp%d, p); }\n"
+                                   "%s stereoProj%d(vec3 p) { return "
+                                   "stereoTex%d(p.xy/p.z); }\n"
+                                   "%s stereoProj%d(vec4 p) { return "
+                                   "stereoTex%d(p.xy/p.w); }\n",
+                                   i, i, type, i, i, type, i, i);
+            }
 
             /* As this means a texture fetch does happen, do alphakill */
             if (ps->state->alphakill[i]) {
@@ -1455,11 +1506,12 @@ static MString* psh_convert(struct PixelShader *ps)
             }
 
             if (ps->state->rect_tex[i]) {
-                mstring_append_fmt(preflight,
-                "vec2 norm%d(vec2 coord) {\n"
-                "    return coord / (textureSize(texSamp%d, 0) / texScale[%d]);\n"
-                "}\n",
-                i, i, i);
+                mstring_append_fmt(
+                    preflight,
+                    "vec2 norm%d(vec2 coord) {\n"
+                    "    return coord / (texSize%d() / texScale[%d]);\n"
+                    "}\n",
+                    i, i, i);
                 mstring_append_fmt(preflight,
                 "vec3 norm%d(vec3 coord) {\n"
                 "    return vec3(norm%d(coord.xy), coord.z);\n"
@@ -1471,6 +1523,21 @@ static MString* psh_convert(struct PixelShader *ps)
                 "}\n",
                 i, i);
             }
+        }
+    }
+
+    for (int i = 0; i < 4; i++) {
+        if (!(ps->state->stereo_tex & (1 << i)))
+            continue;
+        const char *functions[] = { "texture", "textureProj" };
+        const char *wrappers[] = { "stereoTex", "stereoProj" };
+        for (int j = 0; j < 2; j++) {
+            g_autofree char *from =
+                g_strdup_printf("%s(texSamp%d, ", functions[j], i);
+            g_autofree char *to = g_strdup_printf("%s%d(", wrappers[j], i);
+            g_auto(GStrv) parts = g_strsplit(mstring_get_str(vars), from, -1);
+            g_autofree char *joined = g_strjoinv(to, parts);
+            g_string_assign(vars->gstr, joined);
         }
     }
 
@@ -1554,6 +1621,17 @@ static MString* psh_convert(struct PixelShader *ps)
         // TODO: handle floating-point depth buffers properly
         mstring_append(ps->code, "gl_FragDepth = zvalue / clipRange.y;\n");
         break;
+    }
+
+    if (ps->state->stereo) {
+        MString *bodies[] = { clip, vars, ps->code };
+        for (int i = 0; i < ARRAY_SIZE(bodies); i++) {
+            g_auto(GStrv) parts =
+                g_strsplit(mstring_get_str(bodies[i]), "gl_FragCoord", -1);
+            g_autofree char *joined =
+                g_strjoinv("stereoFragmentCoordinate()", parts);
+            g_string_assign(bodies[i]->gstr, joined);
+        }
     }
 
     MString *final = mstring_new();

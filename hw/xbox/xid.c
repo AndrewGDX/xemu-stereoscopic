@@ -20,6 +20,7 @@
  */
 
 #include "xid.h"
+#include "ui/xemu-stereo.h"
 
 /*
  * http://xbox-linux.cvs.sourceforge.net/viewvc/xbox-linux/kernel-2.6/drivers/usb/input/xpad.c
@@ -79,6 +80,15 @@ void update_output(USBXIDGamepadState *s)
 
 void update_input(USBXIDGamepadState *s)
 {
+    if (xemu_stereo_capture_input()) {
+        s->in_state.wButtons = 0;
+        memset(s->in_state.bAnalogButtons, 0,
+               sizeof(s->in_state.bAnalogButtons));
+        s->in_state.sThumbLX = s->in_state.sThumbLY = 0;
+        s->in_state.sThumbRX = s->in_state.sThumbRY = 0;
+        return;
+    }
+
     if (xemu_input_get_test_mode()) {
         // Don't report changes if we are testing the controller while running
         return;

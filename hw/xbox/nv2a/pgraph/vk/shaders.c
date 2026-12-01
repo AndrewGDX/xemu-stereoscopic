@@ -21,6 +21,8 @@
 #include "qemu/fast-hash.h"
 #include "qemu/mstring.h"
 #include "renderer.h"
+#include <math.h>
+#include <float.h>
 #include "hw/xbox/nv2a/nsprof.h"
 
 #define VSH_UBO_BINDING 0
@@ -607,6 +609,81 @@ static void apply_uniform_updates(ShaderUniformLayout *layout,
     }
 }
 
+static bool stereo_fullscreen_draw(PGRAPHState *pg)
+{
+    /* Only classify small, explicitly screen-space immediate rectangles.
+     * Unrecognized programmable transforms remain on the primary UI layer. */
+    VertexAttribute *position = &pg->vertex_attributes[0];
+    unsigned count = pg->inline_buffer_length;
+    if (count < 3 || count > 6 || !position->inline_buffer) {
+        return false;
+    }
+    float min_x = FLT_MAX, min_y = FLT_MAX, max_x = -FLT_MAX, max_y = -FLT_MAX;
+    for (unsigned i = 0; i < count; i++) {
+        const float *v = position->inline_buffer + 4 * i;
+        if (!isfinite(v[0]) || !isfinite(v[1]) ||
+            fabsf(v[3] - 1.0f) > 0.00001f) {
+            return false;
+        }
+        min_x = MIN(min_x, v[0]);
+        min_y = MIN(min_y, v[1]);
+        max_x = MAX(max_x, v[0]);
+        max_y = MAX(max_y, v[1]);
+    }
+    SurfaceBinding *target = pg->vk_renderer_state->color_binding;
+    return target && min_x >= -1 && min_x <= 1 && min_y >= -1 && min_y <= 1 &&
+           fabsf(max_x - target->width) <= 1 &&
+           fabsf(max_y - target->height) <= 1;
+}
+
+static void update_stereo_uniforms(PGRAPHState *pg)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    if (!r->stereo_enabled)
+        return;
+    float values[3][4];
+    float *params = values[0];
+    params[0] = r->stereo.separation;
+    params[1] = r->stereo.convergence;
+    params[2] = r->stereo.dominant_eye;
+    params[3] = 0;
+    float *ui = values[1];
+    ui[0] = r->stereo.ui_detection;
+    ui[1] = r->stereo.ui_depth;
+    ui[2] = r->stereo.second_layer_parallax;
+    ui[3] = r->stereo.ui_threshold;
+    uint32_t control = pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0);
+    bool depth = control & NV_PGRAPH_CONTROL_0_ZENABLE;
+    bool write = control & NV_PGRAPH_CONTROL_0_ZWRITEENABLE;
+    float *draw = values[2];
+    draw[0] = !depth && !write ? 2 : !depth || !write ? 1 : 0;
+    unsigned compare = GET_MASK(control, NV_PGRAPH_CONTROL_0_ZFUNC);
+    draw[1] = compare == NV_PGRAPH_CONTROL_0_ZFUNC_GREATER ||
+              compare == NV_PGRAPH_CONTROL_0_ZFUNC_GEQUAL;
+    draw[2] = stereo_fullscreen_draw(pg);
+    draw[3] = 0;
+    for (int i = 0; i < 4; i++) {
+        TextureBinding *tex = r->texture_bindings[i];
+        draw[3] = draw[3] || (tex && tex->key.stereo && tex->stereo_scene);
+    }
+    if (r->color_binding && ((depth && write) || draw[3])) {
+        r->color_binding->stereo_scene = true;
+    }
+
+    ShaderBinding *binding = r->shader_binding;
+    ShaderUniformLayout *layout = &binding->vsh.module_info->uniforms;
+    const int uniforms[] = { VshUniform_stereoParams, VshUniform_stereoUI,
+                             VshUniform_stereoDraw };
+    for (int i = 0; i < 3; i++) {
+        int loc = binding->vsh.uniform_locs[uniforms[i]];
+        if (loc != -1)
+            uniform4f(layout, loc, values[i][0], values[i][1], values[i][2],
+                      values[i][3]);
+    }
+    r->uniforms_changed |= layout->dirty;
+    layout->dirty = false;
+}
+
 static void update_shader_uniforms(PGRAPHState *pg)
 {
     NV2A_VK_DGROUP_BEGIN("%s", __func__);
@@ -619,7 +696,7 @@ static void update_shader_uniforms(PGRAPHState *pg)
     ShaderUniformLayout *layouts[] = { &binding->vsh.module_info->uniforms,
                                        &binding->psh.module_info->uniforms };
 
-    VshUniformValues vsh_values;
+    VshUniformValues vsh_values = { 0 };
     pgraph_glsl_set_vsh_uniform_values(pg, &binding->state.vsh,
                                   binding->vsh.uniform_locs, &vsh_values);
     apply_uniform_updates(&binding->vsh.module_info->uniforms, VshUniformInfo,
@@ -643,6 +720,11 @@ static void update_shader_uniforms(PGRAPHState *pg)
 
         psh_values.texScale[i] = scale;
     }
+    SurfaceBinding *target =
+        r->color_binding ? r->color_binding : r->zeta_binding;
+    unsigned stereo_width = target->width, stereo_height = target->height;
+    pgraph_apply_scaling_factor(pg, &stereo_width, &stereo_height);
+    psh_values.stereoWidth[0] = stereo_width;
     apply_uniform_updates(&binding->psh.module_info->uniforms, PshUniformInfo,
                           binding->psh.uniform_locs, &psh_values,
                           PshUniform__COUNT);
@@ -667,11 +749,25 @@ void pgraph_vk_bind_shaders(PGRAPHState *pg)
 
     r->shader_bindings_changed = false;
 
-    if (!r->shader_binding ||
+    if (!r->shader_binding || r->texture_bindings_changed ||
+        r->shader_binding->state.vsh.stereo != r->stereo_enabled ||
         pgraph_glsl_check_shader_state_dirty(pg, &r->shader_binding->state)) {
         /* Not auto-zeroed: get_shader_state memsets it (padding too) */
         QEMU_UNINITIALIZED ShaderState new_state =
             pgraph_glsl_get_shader_state(pg);
+        new_state.vsh.stereo = r->stereo_enabled;
+        new_state.psh.stereo = r->stereo_enabled;
+        if (r->stereo_enabled) {
+            for (int i = 0; i < 4; i++) {
+                if (r->texture_bindings[i] &&
+                    r->texture_bindings[i]->key.stereo) {
+                    new_state.psh.stereo_tex |= 1 << i;
+                    new_state.psh.stereo_address[i] =
+                        GET_MASK(r->sampler_bindings[i]->key.address,
+                                 NV_PGRAPH_TEXADDRESS0_ADDRU);
+                }
+            }
+        }
         if (!r->shader_binding || memcmp(&r->shader_binding->state, &new_state,
                                          sizeof(ShaderState))) {
             r->shader_binding = get_shader_binding_for_state(r, &new_state);
@@ -696,6 +792,8 @@ void pgraph_vk_bind_shaders(PGRAPHState *pg)
         update_shader_uniforms(pg);
         pg->shader_uniform_inputs_dirty = false;
     }
+
+    update_stereo_uniforms(pg);
 
     NV2A_VK_DGROUP_END();
 }

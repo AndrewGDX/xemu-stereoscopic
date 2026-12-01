@@ -281,9 +281,20 @@ void pgraph_vk_image_blit(NV2AState *d)
                 .extent = { image_blit->width * scale,
                             image_blit->height * scale, 1 },
             };
-            vkCmdCopyImage(cmd, surf_src->image,
-                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, gdst->image,
-                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+            for (unsigned eye = 0; eye < gdst->stereo_eyes; eye++) {
+                VkImageCopy copy = region;
+                unsigned src_width = surf_src->width,
+                         src_height = surf_src->height;
+                unsigned dst_width = gdst->width, dst_height = gdst->height;
+                pgraph_apply_scaling_factor(pg, &src_width, &src_height);
+                pgraph_apply_scaling_factor(pg, &dst_width, &dst_height);
+                copy.srcOffset.x += eye * src_width;
+                copy.dstOffset.x += eye * dst_width;
+                vkCmdCopyImage(cmd, surf_src->image,
+                               VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                               gdst->image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+            }
 
             pgraph_vk_transition_image_layout(
                 pg, cmd, surf_src->image, surf_src->host_fmt.vk_format,
@@ -302,6 +313,7 @@ void pgraph_vk_image_blit(NV2AState *d)
              * (the CPU path clears it only as its memmove refreshes RAM),
              * and setting it would read back every blit destination.
              */
+            gdst->stereo_scene = surf_src->stereo_scene;
             gdst->initialized = true;
             pg->draw_time++;
             gdst->draw_time = pg->draw_time;

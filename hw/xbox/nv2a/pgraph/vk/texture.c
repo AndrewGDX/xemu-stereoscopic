@@ -1283,8 +1283,8 @@ static void upload_texture_image(PGRAPHState *pg, int texture_idx,
     nsprof_end(NSPROF_TEX_UPLOAD, nsprof_t0);
 }
 
-static void copy_zeta_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surface,
-                                         TextureBinding *texture)
+static void copy_zeta_surface_eye(PGRAPHState *pg, SurfaceBinding *surface,
+                                  TextureBinding *texture, unsigned eye)
 {
     nv2a_vk_assert(!surface->color);
 
@@ -1328,12 +1328,14 @@ static void copy_zeta_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surfac
         .bufferOffset = 0,
         .bufferRowLength = 0, // Tightly packed
         .bufferImageHeight = 0, // Tightly packed
-        .imageSubresource.aspectMask = surface->color ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT,
+        .imageSubresource.aspectMask = surface->color ?
+                                           VK_IMAGE_ASPECT_COLOR_BIT :
+                                           VK_IMAGE_ASPECT_DEPTH_BIT,
         .imageSubresource.mipLevel = 0,
         .imageSubresource.baseArrayLayer = 0,
         .imageSubresource.layerCount = 1,
-        .imageOffset = (VkOffset3D){0, 0, 0},
-        .imageExtent = (VkExtent3D){scaled_width, scaled_height, 1},
+        .imageOffset = (VkOffset3D){ eye * scaled_width, 0, 0 },
+        .imageExtent = (VkExtent3D){ scaled_width, scaled_height, 1 },
     };
 
     if (surface->host_fmt.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) {
@@ -1351,8 +1353,8 @@ static void copy_zeta_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surfac
             .imageSubresource.mipLevel = 0,
             .imageSubresource.baseArrayLayer = 0,
             .imageSubresource.layerCount = 1,
-            .imageOffset = (VkOffset3D){0, 0, 0},
-            .imageExtent = (VkExtent3D){scaled_width, scaled_height, 1},
+            .imageOffset = (VkOffset3D){ eye * scaled_width, 0, 0 },
+            .imageExtent = (VkExtent3D){ scaled_width, scaled_height, 1 },
         };
     }
     StorageBuffer *dst_storage_buffer = &r->storage_buffers[BUFFER_COMPUTE_DST];
@@ -1466,7 +1468,7 @@ static void copy_zeta_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surfac
         .imageSubresource.mipLevel = 0,
         .imageSubresource.baseArrayLayer = 0,
         .imageSubresource.layerCount = 1,
-        .imageOffset = (VkOffset3D){ 0, 0, 0 },
+        .imageOffset = (VkOffset3D){ eye * scaled_width, 0, 0 },
         .imageExtent = (VkExtent3D){ scaled_width, scaled_height, 1 },
     };
     vkCmdCopyBufferToImage(
@@ -1502,7 +1504,10 @@ static void copy_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surface,
                                     TextureBinding *texture)
 {
     if (!surface->color) {
-        copy_zeta_surface_to_texture(pg, surface, texture);
+        for (unsigned eye = 0;
+             eye < (texture->key.stereo ? texture->stereo_eyes : 1); eye++) {
+            copy_zeta_surface_eye(pg, surface, texture, eye);
+        }
         return;
     }
 
@@ -1543,6 +1548,7 @@ static void copy_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surface,
     };
     pgraph_apply_scaling_factor(pg, &region.extent.width,
                                 &region.extent.height);
+    region.extent.width *= texture->key.stereo ? texture->stereo_eyes : 1;
     vkCmdCopyImage(cmd, surface->image,
                    VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, texture->image,
                    texture->current_layout, 1, &region);
@@ -1561,6 +1567,7 @@ static void copy_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surface,
     pgraph_vk_end_debug_marker(r, cmd);
     pgraph_vk_end_nondraw_commands(pg, cmd);
 
+    texture->stereo_scene = surface->stereo_scene;
     texture->draw_time = surface->draw_time;
 }
 
@@ -1902,6 +1909,9 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
             pg, texture_vram_offset, texture_length,
             NSPROF_EV_SDOWN_TEXBIND);
     }
+
+    key.stereo = surface_to_texture && surface->stereo_eyes == 2 &&
+                 state.dimensionality == 2;
 
     if (surface_to_texture && pg->surface_scale_factor != 1.0f) {
         key.scale = pg->surface_scale_factor;
@@ -2443,20 +2453,35 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
                                         &image_create_info.extent.height);
     }
 
+    snode->stereo_eyes = key.stereo ? 2 : 1;
+    image_create_info.extent.width *= snode->stereo_eyes;
+
     VmaAllocationCreateInfo alloc_create_info = {
         .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
     };
 
-    VK_CHECK(vmaCreateImage(r->allocator, &image_create_info,
-                            &alloc_create_info, &snode->image,
-                            &snode->allocation, NULL));
+    VkResult result =
+        vmaCreateImage(r->allocator, &image_create_info, &alloc_create_info,
+                       &snode->image, &snode->allocation, NULL);
+    if (result != VK_SUCCESS && key.stereo) {
+        xemu_stereo_set_available(false,
+                                  "Stereo disabled: insufficient GPU memory");
+        r->stereo_allocation_failed = true;
+        image_create_info.extent.width /= 2;
+        snode->stereo_eyes = 1;
+        result =
+            vmaCreateImage(r->allocator, &image_create_info, &alloc_create_info,
+                           &snode->image, &snode->allocation, NULL);
+    }
+    VK_CHECK(result);
 
     VkImageViewCreateInfo image_view_create_info = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
         .image = snode->image,
-        .viewType = state.cubemap ?
-            VK_IMAGE_VIEW_TYPE_CUBE :
-            dimensionality_to_vk_image_view_type[state.dimensionality],
+        .viewType =
+            state.cubemap ?
+                VK_IMAGE_VIEW_TYPE_CUBE :
+                dimensionality_to_vk_image_view_type[state.dimensionality],
         .format = vkf.vk_format,
         .subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
         .subresourceRange.baseMipLevel = 0,

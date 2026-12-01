@@ -35,6 +35,9 @@ enum PshDepthFormat {
 };
 
 typedef struct PshState {
+    bool stereo;
+    uint8_t stereo_address[4];
+    uint8_t stereo_tex;
     uint32_t combiner_control;
     uint32_t shader_stage_program;
     uint32_t other_stage_input;
@@ -92,8 +95,9 @@ void pgraph_glsl_set_psh_state(PGRAPHState *pg, PshState *state);
     DECL(S, depthFactor, float, 1)  \
     DECL(S, depthOffset, float, 1)  \
     DECL(S, fogColor, vec4, 1)      \
-    DECL(S, surfaceScale, vec2, 1) \
-    DECL(S, texScale, float, 4)
+    DECL(S, surfaceScale, vec2, 1)  \
+    DECL(S, texScale, float, 4)     \
+    DECL(S, stereoWidth, float, 1)
 
 DECL_UNIFORM_TYPES(PshUniform, PSH_UNIFORM_DECL_X)
 

@@ -1385,10 +1385,11 @@ static void create_surface_image(PGRAPHState *pg, SurfaceBinding *surface)
         "Creating new surface image width=%d height=%d @ %08" HWADDR_PRIx,
         width, height, surface->vram_addr);
 
+    surface->stereo_eyes = r->stereo_enabled ? 2 : 1;
     VkImageCreateInfo image_create_info = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
         .imageType = VK_IMAGE_TYPE_2D,
-        .extent.width = width,
+        .extent.width = width * surface->stereo_eyes,
         .extent.height = height,
         .extent.depth = 1,
         .mipLevels = 1,
@@ -1396,8 +1397,7 @@ static void create_surface_image(PGRAPHState *pg, SurfaceBinding *surface)
         .format = surface->host_fmt.vk_format,
         .tiling = VK_IMAGE_TILING_OPTIMAL,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
-        .usage = VK_IMAGE_USAGE_SAMPLED_BIT |
-                 VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+        .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
                  VK_IMAGE_USAGE_TRANSFER_SRC_BIT | surface->host_fmt.usage,
         .samples = VK_SAMPLE_COUNT_1_BIT,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
@@ -1407,9 +1407,21 @@ static void create_surface_image(PGRAPHState *pg, SurfaceBinding *surface)
         .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
     };
 
-    VK_CHECK(vmaCreateImage(r->allocator, &image_create_info,
-                            &alloc_create_info, &surface->image,
-                            &surface->allocation, NULL));
+    VkResult result =
+        vmaCreateImage(r->allocator, &image_create_info, &alloc_create_info,
+                       &surface->image, &surface->allocation, NULL);
+    if (result != VK_SUCCESS && surface->stereo_eyes == 2) {
+        xemu_stereo_set_available(false,
+                                  "Stereo disabled: insufficient GPU memory");
+        r->stereo_allocation_failed = true;
+        surface->stereo_eyes = 1;
+        image_create_info.extent.width = width;
+        result =
+            vmaCreateImage(r->allocator, &image_create_info, &alloc_create_info,
+                           &surface->image, &surface->allocation, NULL);
+        fprintf(stderr, "nv2a: stereo allocation failed; restoring mono\n");
+    }
+    VK_CHECK(result);
 
     /* The scratch is the transfer staging for readback and upload, and
      * must fit both the scaled image and the guest's own pixels: readback
@@ -1418,6 +1430,7 @@ static void create_surface_image(PGRAPHState *pg, SurfaceBinding *surface)
      * With an upscale the scaled side is larger, with a downscale the
      * native one is, so it is the larger of the two. */
     VkImageCreateInfo scratch_create_info = image_create_info;
+    scratch_create_info.arrayLayers = 1;
     scratch_create_info.extent.width =
         MAX(width, surface->width ? surface->width : 1);
     scratch_create_info.extent.height =
@@ -1498,6 +1511,8 @@ static void clear_discarded_zeta(PGRAPHState *pg, SurfaceBinding *surface)
 
 static void migrate_surface_image(SurfaceBinding *dst, SurfaceBinding *src)
 {
+    dst->stereo_eyes = src->stereo_eyes;
+    dst->stereo_scene = src->stereo_scene;
     dst->image = src->image;
     dst->image_view = src->image_view;
     dst->allocation = src->allocation;
@@ -2283,49 +2298,58 @@ void pgraph_vk_upload_surface_data(NV2AState *d, SurfaceBinding *surface,
         surface->image_scratch_current_layout =
             VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
 
-        if (rescale) {
-            VkImageBlit blitRegion = {
-                .srcSubresource.aspectMask = surface->host_fmt.aspect,
-                .srcSubresource.mipLevel = 0,
-                .srcSubresource.baseArrayLayer = 0,
-                .srcSubresource.layerCount = 1,
-                .srcOffsets[0] = (VkOffset3D){0, 0, 0},
-                .srcOffsets[1] = (VkOffset3D){surface->width,
-                                              surface->height, 1},
-                .dstSubresource.aspectMask = surface->host_fmt.aspect,
-                .dstSubresource.mipLevel = 0,
-                .dstSubresource.baseArrayLayer = 0,
-                .dstSubresource.layerCount = 1,
-                .dstOffsets[0] = (VkOffset3D){0, 0, 0},
-                .dstOffsets[1] = (VkOffset3D){scaled_width, scaled_height, 1},
-            };
-            vkCmdBlitImage(cmd, surface->image_scratch,
-                           surface->image_scratch_current_layout,
-                           surface->image,
-                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-                           &blitRegion, VK_FILTER_NEAREST);
-        } else {
-            for (int i = 0; i < num_regions; i++) {
-                VkImageAspectFlags aspect =
-                    regions[i].imageSubresource.aspectMask;
-                VkImageCopy copy_region = {
-                    .srcSubresource.aspectMask = aspect,
+        for (unsigned eye = 0; eye < surface->stereo_eyes; eye++) {
+            if (rescale) {
+                VkImageBlit blitRegion = {
+                    .srcSubresource.aspectMask = surface->host_fmt.aspect,
+                    .srcSubresource.mipLevel = 0,
+                    .srcSubresource.baseArrayLayer = 0,
                     .srcSubresource.layerCount = 1,
-                    .dstSubresource.aspectMask = aspect,
+                    .srcOffsets[0] = (VkOffset3D){ 0, 0, 0 },
+                    .srcOffsets[1] =
+                        (VkOffset3D){ surface->width, surface->height, 1 },
+                    .dstSubresource.aspectMask = surface->host_fmt.aspect,
+                    .dstSubresource.mipLevel = 0,
+                    .dstSubresource.baseArrayLayer = 0,
                     .dstSubresource.layerCount = 1,
-                    .extent = regions[i].imageExtent,
+                    .dstOffsets[0] = (VkOffset3D){ eye * scaled_width, 0, 0 },
+                    .dstOffsets[1] = (VkOffset3D){ (eye + 1) * scaled_width,
+                                                   scaled_height, 1 },
                 };
-                vkCmdCopyImage(cmd, surface->image_scratch,
-                               VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                vkCmdBlitImage(cmd, surface->image_scratch,
+                               surface->image_scratch_current_layout,
                                surface->image,
-                           VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
-                           &copy_region);
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                               &blitRegion, VK_FILTER_NEAREST);
+            } else {
+                for (int i = 0; i < num_regions; i++) {
+                    VkImageAspectFlags aspect =
+                        regions[i].imageSubresource.aspectMask;
+                    VkImageCopy copy_region = {
+                        .srcSubresource.aspectMask = aspect,
+                        .srcSubresource.layerCount = 1,
+                        .dstSubresource.aspectMask = aspect,
+                        .dstSubresource.baseArrayLayer = 0,
+                        .dstSubresource.layerCount = 1,
+                        .dstOffset.x = eye * scaled_width,
+                        .extent = regions[i].imageExtent,
+                    };
+                    vkCmdCopyImage(
+                        cmd, surface->image_scratch,
+                        VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, surface->image,
+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy_region);
+                }
             }
         }
     } else {
-        vkCmdCopyBufferToImage(cmd, upload_src_buffer, surface->image,
-                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                               num_regions, regions);
+        for (unsigned eye = 0; eye < surface->stereo_eyes; eye++) {
+            for (int i = 0; i < num_regions; i++) {
+                regions[i].imageOffset.x = eye * scaled_width;
+            }
+            vkCmdCopyBufferToImage(cmd, upload_src_buffer, surface->image,
+                                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                   num_regions, regions);
+        }
     }
 
     pgraph_vk_transition_image_layout(

@@ -31,6 +31,8 @@ void pgraph_vk_draw_begin(NV2AState *d)
     PGRAPHState *pg = &d->pgraph;
     PGRAPHVkState *r = pg->vk_renderer_state;
 
+    pgraph_vk_stereo_update(pg);
+
     NV2A_VK_DPRINTF("NV097_SET_BEGIN_END: 0x%x", d->pgraph.primitive_mode);
 
     uint32_t control_0 = pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0);
@@ -46,6 +48,10 @@ void pgraph_vk_draw_begin(NV2AState *d)
     r->nop_draw = !(color_write || depth_test || stencil_test);
 
     pgraph_vk_surface_update(d, true, true, depth_test || stencil_test);
+    if (r->stereo_allocation_failed) {
+        pgraph_vk_stereo_update(pg);
+        pgraph_vk_surface_update(d, true, true, depth_test || stencil_test);
+    }
 
     if (r->nop_draw) {
         NV2A_VK_DPRINTF("nop!");
@@ -936,8 +942,18 @@ static char const *const solid_frag_glsl =
 static void init_clear_shaders(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
+    g_autofree char *layer_quad = g_strdup_printf(
+        "#version 450\n#extension GL_ARB_shader_viewport_layer_array : "
+        "require\n"
+        "void main() { gl_ViewportIndex = gl_InstanceIndex; "
+        "gl_Position = vec4(-1.0 + float((gl_VertexIndex & 1) << 2), "
+        "-1.0 + float((gl_VertexIndex & 2) << 1), 0, 1); }\n");
     r->quad_vert_module = pgraph_vk_create_shader_module_from_glsl(
         r, VK_SHADER_STAGE_VERTEX_BIT, quad_glsl);
+    if (r->supports_stereo) {
+        r->stereo_quad_vert_module = pgraph_vk_create_shader_module_from_glsl(
+            r, VK_SHADER_STAGE_VERTEX_BIT, layer_quad);
+    }
     r->solid_frag_module = pgraph_vk_create_shader_module_from_glsl(
         r, VK_SHADER_STAGE_FRAGMENT_BIT, solid_frag_glsl);
 }
@@ -946,6 +962,12 @@ static void finalize_clear_shaders(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
 
+    if (r->stereo_query_draws) {
+        g_array_free(r->stereo_query_draws, true);
+        r->stereo_query_draws = NULL;
+    }
+    if (r->stereo_quad_vert_module)
+        pgraph_vk_destroy_shader_module(r, r->stereo_quad_vert_module);
     pgraph_vk_destroy_shader_module(r, r->quad_vert_module);
     pgraph_vk_destroy_shader_module(r, r->solid_frag_module);
 }
@@ -1221,6 +1243,7 @@ static void create_frame_buffer(PGRAPHState *pg)
         .layers = 1,
     };
     pgraph_apply_scaling_factor(pg, &create_info.width, &create_info.height);
+    create_info.width *= binding->stereo_eyes;
     int slot = r->current_flight;
     VK_CHECK(vkCreateFramebuffer(r->device, &create_info, NULL,
                                  &r->flight[slot].framebuffers[r->framebuffer_index++]));
@@ -1235,6 +1258,7 @@ static void create_clear_pipeline(PGRAPHState *pg)
     PipelineKey key;
     memset(&key, 0, sizeof(key));
     key.clear = true;
+    key.shader_state.vsh.stereo = r->stereo_enabled;
     init_render_pass_state(pg, &key.render_pass_state);
 
     key.clear_parameter = r->clear_parameter;
@@ -1271,7 +1295,8 @@ static void create_clear_pipeline(PGRAPHState *pg)
         (VkPipelineShaderStageCreateInfo){
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
             .stage = VK_SHADER_STAGE_VERTEX_BIT,
-            .module = r->quad_vert_module->module,
+            .module = r->stereo_enabled ? r->stereo_quad_vert_module->module :
+                                          r->quad_vert_module->module,
             .pName = "main",
         };
     if (partial_color_clear) {
@@ -1296,8 +1321,8 @@ static void create_clear_pipeline(PGRAPHState *pg)
 
     VkPipelineViewportStateCreateInfo viewport_state = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-        .viewportCount = 1,
-        .scissorCount = 1,
+        .viewportCount = r->stereo_enabled ? 2 : 1,
+        .scissorCount = r->stereo_enabled ? 2 : 1,
     };
 
     VkPipelineRasterizationStateCreateInfo rasterizer = {
@@ -1721,8 +1746,8 @@ VkResult pgraph_vk_build_draw_pipeline(PGRAPHVkState *r, const PipelineKey *key,
 
     VkPipelineViewportStateCreateInfo viewport_state = {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO,
-        .viewportCount = 1,
-        .scissorCount = 1,
+        .viewportCount = key->shader_state.vsh.stereo ? 2 : 1,
+        .scissorCount = key->shader_state.vsh.stereo ? 2 : 1,
     };
 
     void *rasterizer_next_struct = NULL;
@@ -2151,6 +2176,54 @@ static void end_query(PGRAPHVkState *r)
     r->query_in_flight = false;
 }
 
+typedef struct StereoQueryDraw {
+    bool indexed;
+    uint32_t count, first;
+    int32_t vertex_offset;
+} StereoQueryDraw;
+
+static void draw_stereo(PGRAPHVkState *r, bool indexed, uint32_t count,
+                        uint32_t first, int32_t vertex_offset)
+{
+    bool queried = r->stereo_enabled && r->query_in_flight;
+    unsigned instances = r->stereo_enabled && !queried ? 2 : 1;
+    if (indexed) {
+        vkCmdDrawIndexed(r->command_buffer, count, instances, first,
+                         vertex_offset, 0);
+    } else {
+        vkCmdDraw(r->command_buffer, count, instances, first, 0);
+    }
+    if (queried) {
+        if (!r->stereo_query_draws) {
+            r->stereo_query_draws =
+                g_array_new(false, false, sizeof(StereoQueryDraw));
+        }
+        StereoQueryDraw draw = { indexed, count, first, vertex_offset };
+        g_array_append_val(r->stereo_query_draws, draw);
+    }
+}
+
+/* Replay the batch with identical bindings, outside the guest query. Keeping
+ * one query per batch avoids consuming a query index per DRAW_ARRAYS range. */
+static void end_stereo_query_batch(PGRAPHVkState *r)
+{
+    if (!r->stereo_query_draws || !r->stereo_query_draws->len) {
+        return;
+    }
+    end_query(r);
+    for (unsigned i = 0; i < r->stereo_query_draws->len; i++) {
+        StereoQueryDraw *d =
+            &g_array_index(r->stereo_query_draws, StereoQueryDraw, i);
+        if (d->indexed) {
+            vkCmdDrawIndexed(r->command_buffer, d->count, 1, d->first,
+                             d->vertex_offset, 1);
+        } else {
+            vkCmdDraw(r->command_buffer, d->count, 1, d->first, 1);
+        }
+    }
+    g_array_set_size(r->stereo_query_draws, 0);
+}
+
 static VkDeviceSize get_staging_slot_base(PGRAPHVkState *r, int index_src)
 {
     int s = r->current_flight;
@@ -2308,8 +2381,9 @@ static void begin_render_pass(PGRAPHState *pg)
     VkRenderPassBeginInfo render_pass_begin_info = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
         .renderPass = r->render_pass,
-        .framebuffer = r->flight[r->current_flight].framebuffers[r->framebuffer_index - 1],
-        .renderArea.extent.width = vp_width,
+        .framebuffer =
+            r->flight[r->current_flight].framebuffers[r->framebuffer_index - 1],
+        .renderArea.extent.width = vp_width * (r->stereo_enabled ? 2 : 1),
         .renderArea.extent.height = vp_height,
         .clearValueCount = 0,
         .pClearValues = NULL,
@@ -2735,7 +2809,9 @@ static void dyn_set_viewport(PGRAPHVkState *r, const VkViewport *viewport)
         !memcmp(viewport, &r->dyn.viewport, sizeof(*viewport))) {
         return;
     }
-    vkCmdSetViewport(r->command_buffer, 0, 1, viewport);
+    VkViewport views[2] = { *viewport, *viewport };
+    views[1].x += viewport->width;
+    vkCmdSetViewport(r->command_buffer, 0, r->stereo_enabled ? 2 : 1, views);
     r->dyn.viewport = *viewport;
     r->dyn.valid |= DYN_VIEWPORT;
 }
@@ -2746,7 +2822,9 @@ static void dyn_set_scissor(PGRAPHVkState *r, const VkRect2D *scissor)
         !memcmp(scissor, &r->dyn.scissor, sizeof(*scissor))) {
         return;
     }
-    vkCmdSetScissor(r->command_buffer, 0, 1, scissor);
+    VkRect2D rects[2] = { *scissor, *scissor };
+    rects[1].offset.x += (int32_t)r->dyn.viewport.width;
+    vkCmdSetScissor(r->command_buffer, 0, r->stereo_enabled ? 2 : 1, rects);
     r->dyn.scissor = *scissor;
     r->dyn.valid |= DYN_SCISSOR;
 }
@@ -2932,6 +3010,8 @@ static void end_draw(PGRAPHState *pg)
     nv2a_vk_assert(r->in_command_buffer);
     nv2a_vk_assert(r->in_render_pass);
 
+    end_stereo_query_batch(r);
+
     if (pg->clearing && !r->clear_in_pass) {
         if (r->in_render_pass) {
             nsprof_event(NSPROF_EV_RENDERPASS_CAUSE_CLEAR);
@@ -3083,6 +3163,7 @@ void pgraph_vk_clear_surface(NV2AState *d, uint32_t parameter)
 {
     PGRAPHState *pg = &d->pgraph;
     PGRAPHVkState *r = pg->vk_renderer_state;
+    pgraph_vk_stereo_update(pg);
 
     nv2a_profile_inc_counter(NV2A_PROF_CLEAR);
 
@@ -3095,6 +3176,10 @@ void pgraph_vk_clear_surface(NV2AState *d, uint32_t parameter)
     // FIXME: If doing a full surface clear, mark the surface for full clear
     // and we can just do the clear as part of the surface load.
     pgraph_vk_surface_update(d, true, write_color, write_zeta);
+    if (r->stereo_allocation_failed) {
+        pgraph_vk_stereo_update(pg);
+        pgraph_vk_surface_update(d, true, write_color, write_zeta);
+    }
 
     SurfaceBinding *binding = r->color_binding ?: r->zeta_binding;
     if (!binding) {
@@ -3163,6 +3248,13 @@ void pgraph_vk_clear_surface(NV2AState *d, uint32_t parameter)
     VkClearAttachment attachments[2];
 
     if (write_color && r->color_binding && !rect_empty) {
+        if ((parameter & NV097_CLEAR_SURFACE_COLOR) ==
+                NV097_CLEAR_SURFACE_COLOR &&
+            xmin == 0 && ymin == 0 && scissor_width == area_width &&
+            scissor_height == area_height) {
+            r->color_binding->stereo_scene = false;
+        }
+
         const bool clear_all_color_channels =
             (parameter & NV097_CLEAR_SURFACE_COLOR) ==
             (NV097_CLEAR_SURFACE_R | NV097_CLEAR_SURFACE_G |
@@ -3182,7 +3274,7 @@ void pgraph_vk_clear_surface(NV2AState *d, uint32_t parameter)
             pgraph_get_clear_color(pg, blend_constants);
             dyn_set_scissor(r, &clear_rect.rect);
             dyn_set_blend_constants(r, blend_constants);
-            vkCmdDraw(r->command_buffer, 3, 1, 0, 0);
+            vkCmdDraw(r->command_buffer, 3, binding->stereo_eyes, 0, 0);
         }
     }
 
@@ -3208,8 +3300,10 @@ void pgraph_vk_clear_surface(NV2AState *d, uint32_t parameter)
     }
 
     if (num_attachments) {
+        VkClearRect rects[2] = { clear_rect, clear_rect };
+        rects[1].rect.offset.x += area_width;
         vkCmdClearAttachments(r->command_buffer, num_attachments, attachments,
-                              1, &clear_rect);
+                              binding->stereo_eyes, rects);
     }
     end_draw(pg);
     pgraph_vk_end_debug_marker(r, r->command_buffer);
@@ -3661,8 +3755,7 @@ void pgraph_vk_flush_draw(NV2AState *d)
                                   buffer_offset, VK_INDEX_TYPE_UINT32);
                 nsprof_event(NSPROF_EV_VK_DRAW_CALL);
                 count_fan_draw(pg);
-                vkCmdDrawIndexed(r->command_buffer, all_offset, 1, 0,
-                                 -(int32_t)min_start, 0);
+                draw_stereo(r, true, all_offset, 0, -(int32_t)min_start);
             }
         } else {
             for (int i = 0; i < pg->draw_arrays_length; i++) {
@@ -3671,7 +3764,7 @@ void pgraph_vk_flush_draw(NV2AState *d)
                 NV2A_VK_DPRINTF("- [%d] Start:%d Count:%d", i, start, count);
                 nsprof_event(NSPROF_EV_VK_DRAW_CALL);
                 count_fan_draw(pg);
-                vkCmdDraw(r->command_buffer, count, 1, start - min_start, 0);
+                draw_stereo(r, false, count, start - min_start, 0);
             }
         }
         end_draw(pg);
@@ -3751,8 +3844,7 @@ void pgraph_vk_flush_draw(NV2AState *d)
                                     VK_INDEX_TYPE_UINT32);
             nsprof_event(NSPROF_EV_VK_DRAW_CALL);
             count_fan_draw(pg);
-            vkCmdDrawIndexed(r->command_buffer, index_count, 1, 0,
-                             -(int32_t)min_element, 0);
+            draw_stereo(r, true, index_count, 0, -(int32_t)min_element);
         }
         end_draw(pg);
         pgraph_vk_end_debug_marker(r, r->command_buffer);
@@ -3814,12 +3906,12 @@ void pgraph_vk_flush_draw(NV2AState *d)
                                   index_offset, VK_INDEX_TYPE_UINT32);
                 nsprof_event(NSPROF_EV_VK_DRAW_CALL);
                 count_fan_draw(pg);
-                vkCmdDrawIndexed(r->command_buffer, index_count, 1, 0, 0, 0);
+                draw_stereo(r, true, index_count, 0, 0);
             }
         } else {
             nsprof_event(NSPROF_EV_VK_DRAW_CALL);
             count_fan_draw(pg);
-            vkCmdDraw(r->command_buffer, pg->inline_buffer_length, 1, 0, 0);
+            draw_stereo(r, false, pg->inline_buffer_length, 0, 0);
         }
         end_draw(pg);
         pgraph_vk_end_debug_marker(r, r->command_buffer);
@@ -3888,13 +3980,12 @@ void pgraph_vk_flush_draw(NV2AState *d)
                                   index_offset, VK_INDEX_TYPE_UINT32);
                 nsprof_event(NSPROF_EV_VK_DRAW_CALL);
                 count_fan_draw(pg);
-                vkCmdDrawIndexed(r->command_buffer, actual_index_count, 1, 0, 0,
-                                 0);
+                draw_stereo(r, true, actual_index_count, 0, 0);
             }
         } else {
             nsprof_event(NSPROF_EV_VK_DRAW_CALL);
             count_fan_draw(pg);
-            vkCmdDraw(r->command_buffer, index_count, 1, 0, 0);
+            draw_stereo(r, false, index_count, 0, 0);
         }
         end_draw(pg);
         pgraph_vk_end_debug_marker(r, r->command_buffer);

@@ -33,6 +33,7 @@
 
 #include "xemu-controllers.h"
 #include "xemu-settings.h"
+#include "xemu-stereo.h"
 
 #define DEFINE_CONFIG_TREE
 #include "xemu-config.h"
@@ -241,6 +242,8 @@ bool xemu_settings_load(void)
     }
 
     config_tree.store_to_struct(&g_config);
+
+    xemu_stereo_publish();
 
     return success;
 }

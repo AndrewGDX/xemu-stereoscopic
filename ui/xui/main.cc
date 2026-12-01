@@ -37,6 +37,8 @@
 #include "misc.hh"
 #include "gl-helpers.hh"
 #include "input-manager.hh"
+#include "stereo-overlay.hh"
+#include "ui/xemu-stereo.h"
 #include "snapshot-manager.hh"
 #include "viewport-manager.hh"
 #include "font-manager.hh"
@@ -178,6 +180,7 @@ void xemu_hud_init(SDL_Window* window, void* sdl_gl_context)
 
 void xemu_hud_cleanup(void)
 {
+    StereoOverlayShutdown();
 #ifdef __APPLE__
     if (xemu_present_is_metal()) {
         MetalImGuiShutdown();
@@ -192,6 +195,9 @@ void xemu_hud_cleanup(void)
 
 void xemu_hud_process_sdl_events(SDL_Event *event)
 {
+    if (StereoOverlayProcessEvent(event))
+        return;
+
     // Ignore inputs that are consumed by rebinding
     if (g_main_menu.ConsumeRebindEvent(event)) {
         return;
@@ -203,8 +209,10 @@ void xemu_hud_process_sdl_events(SDL_Event *event)
 void xemu_hud_should_capture_kbd_mouse(int *kbd, int *mouse)
 {
     ImGuiIO& io = ImGui::GetIO();
-    if (kbd) *kbd = io.WantCaptureKeyboard;
-    if (mouse) *mouse = io.WantCaptureMouse;
+    if (kbd)
+        *kbd = io.WantCaptureKeyboard || xemu_stereo_capture_input();
+    if (mouse)
+        *mouse = io.WantCaptureMouse || xemu_stereo_capture_input();
 }
 
 void xemu_hud_set_framebuffer_texture(uintptr_t tex, bool flip,
@@ -254,7 +262,9 @@ void xemu_hud_update(void)
     g_input_mgr.Update();
 
     ImGui::NewFrame();
-    ProcessKeyboardShortcuts();
+    StereoOverlayUpdate();
+    if (!xemu_stereo_capture_input())
+        ProcessKeyboardShortcuts();
 
 #if defined(CONFIG_RENDERDOC)
     if (g_capture_renderdoc_frame) {
@@ -306,9 +316,9 @@ void xemu_hud_update(void)
         ImGui::SetMouseCursor(ImGuiMouseCursor_None);
     }
 
-    if (!ImGui::IsWindowFocused(ImGuiFocusedFlags_AnyWindow) &&
+    if (!xemu_stereo_capture_input() &&
+        !ImGui::IsWindowFocused(ImGuiFocusedFlags_AnyWindow) &&
         !g_scene_mgr.IsDisplayingScene()) {
-
         // If the guide button is pressed, wake the ui
         bool menu_button = false;
         uint32_t buttons = g_input_mgr.CombinedButtons();
@@ -548,6 +558,15 @@ void xemu_hud_render()
 #endif
     {
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+    }
+
+#ifdef __APPLE__
+    if (xemu_present_is_metal()) {
+        StereoOverlayRender(MetalImGuiRenderDrawData);
+    } else
+#endif
+    {
+        StereoOverlayRender(ImGui_ImplOpenGL3_RenderDrawData);
     }
 
     if (g_vsync != g_config.display.window.vsync) {

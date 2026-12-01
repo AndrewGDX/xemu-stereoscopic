@@ -427,6 +427,41 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
         );
     }
 
+    if (opts.vulkan && state->stereo) {
+        mstring_append(
+            body,
+            "  stereoEye = gl_InstanceIndex;\n"
+            "  gl_ViewportIndex = stereoEye;\n"
+            "  float eye = stereoEye == 0 ? -1.0 : 1.0;\n"
+            "  if (stereoParams.z == 1.0) eye = stereoEye == 0 ? 0.0 : 2.0;\n"
+            "  if (stereoParams.z == 2.0) eye = stereoEye == 1 ? 0.0 : -2.0;\n"
+            "  float z = oPos.z / oPos.w;\n"
+            "  if (stereoDraw.y > 0.5) z = 1.0 - z;\n"
+            "  bool screen = abs(oPos.w - 1.0) < 0.00001;\n"
+            "  bool ui = stereoUI.x == 1.0 ? screen && stereoDraw.x == 2.0 :\n"
+            "            stereoUI.x == 2.0 ? (screen || stereoDraw.x > 0.0) :\n"
+            "            stereoUI.x == 3.0 ? z <= stereoUI.w + 0.000001 : "
+            "false;\n"
+            "  bool copyScene = screen && stereoDraw.w > 0.5;\n"
+            "  float d = eye * stereoParams.x * (1.0 - stereoParams.y / "
+            "oPos.w);\n"
+            "  if (ui) {\n"
+            "    float uiDepth = stereoDraw.z > 0.5 ? stereoUI.z : "
+            "stereoUI.y;\n"
+            "    d = clamp(eye * stereoParams.x * uiDepth, -stereoParams.x, "
+            "stereoParams.x);\n"
+            "  }\n"
+            "  if (copyScene) d = 0.0;\n"
+            "  if (isnan(d) || isinf(d)) d = 0.0;\n"
+            "  d = clamp(d, -0.2, 0.2);\n"
+            "  if (oPos.w > 0.0) {\n"
+            "    oPos.x += d * oPos.w;\n"
+            "    vtxPos0.x += d * surfaceSize.x * 0.5;\n"
+            "    vtxPos1.x += d * surfaceSize.x * 0.5;\n"
+            "    vtxPos2.x += d * surfaceSize.x * 0.5;\n"
+            "  }\n");
+    }
+
     if (opts.vulkan) {
         mstring_append(body,
                    "  gl_Position = oPos;\n"
@@ -442,6 +477,14 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
     /* Return combined header + source */
     MString *output =
         mstring_from_fmt("#version %d\n\n", opts.vulkan ? 450 : 400);
+
+    if (opts.vulkan && state->stereo) {
+        mstring_append(
+            output,
+            "#extension GL_ARB_shader_viewport_layer_array : require\n");
+        mstring_append(output,
+                       "layout(location = 13) flat out int stereoEye;\n");
+    }
 
     if (opts.vulkan) {
         // FIXME: Optimize uniforms

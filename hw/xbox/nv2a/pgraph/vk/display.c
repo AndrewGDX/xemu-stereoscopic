@@ -18,6 +18,7 @@
  */
 
 #include "renderer.h"
+#include "ui/xemu-widescreen.h"
 #include "exec/icount.h"
 #include "hw/xbox/nv2a/nsprof.h"
 #include "ui/xemu-settings.h"
@@ -679,6 +680,8 @@ static void upload_pvideo_to_cmd(PGRAPHState *pg, PvideoState state,
                                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
 }
 
+#include "stereo-display-frag.h"
+
 static const char *display_frag_glsl =
     "#version 450\n"
     "layout(binding = 0) uniform sampler2D tex;\n"
@@ -852,9 +855,12 @@ static void create_display_pipeline(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
 
-    r->display.display_frag =
-        pgraph_vk_create_shader_module_from_glsl(
-            r, VK_SHADER_STAGE_FRAGMENT_BIT, display_frag_glsl);
+    r->display.display_frag = pgraph_vk_create_shader_module_from_glsl(
+        r, VK_SHADER_STAGE_FRAGMENT_BIT,
+        r->stereo_enabled ? stereo_display_frag_src : display_frag_glsl);
+
+    r->stereo_display_pipeline = r->stereo_enabled;
+    r->display.ulocs_resolved = false;
 
     VkPipelineShaderStageCreateInfo shader_stages[] = {
         (VkPipelineShaderStageCreateInfo){
@@ -1744,6 +1750,27 @@ static void update_uniforms(PGRAPHState *pg, SurfaceBinding *surface)
     resolve_display_uniform_locations(disp);
 
     uniform2f(l, disp->uloc_display_size, disp->width, disp->height);
+    if (r->stereo_enabled) {
+        uniform1i(l, uniform_index(l, "swap_eyes"), r->stereo.swap_eyes);
+        float aspect;
+        switch (g_config.display.ui.aspect_ratio) {
+        case CONFIG_DISPLAY_UI_ASPECT_RATIO_4X3:
+            aspect = 4.0f / 3.0f;
+            break;
+        case CONFIG_DISPLAY_UI_ASPECT_RATIO_16X9:
+            aspect = 16.0f / 9.0f;
+            break;
+        case CONFIG_DISPLAY_UI_ASPECT_RATIO_NATIVE:
+            aspect = (float)surface->width / surface->height;
+            break;
+        default:
+            aspect = xemu_get_widescreen() ? 16.0f / 9.0f : 4.0f / 3.0f;
+            break;
+        }
+        uniform1f(l, uniform_index(l, "content_aspect"), aspect);
+        uniform1fv(l, uniform_index(l, "fx"), XEMU_STEREO_FX_COUNT,
+                   r->stereo.effects);
+    }
 
     VGADisplayParams vga_display_params;
     d->vga.get_params(&d->vga, &vga_display_params);
@@ -2460,6 +2487,14 @@ void pgraph_vk_render_display(PGRAPHState *pg)
     NV2AState *d = container_of(pg, NV2AState, pgraph);
     PGRAPHVkState *r = pg->vk_renderer_state;
 
+    pgraph_vk_stereo_update(pg);
+    if (r->stereo_display_pipeline != r->stereo_enabled) {
+        pgraph_vk_finish(pg, VK_FINISH_REASON_FLUSH);
+        pgraph_vk_drain_compositor_cbs(pg);
+        destroy_display_pipeline(pg);
+        create_display_pipeline(pg);
+    }
+
     VGADisplayParams vga_display_params;
     d->vga.get_params(&d->vga, &vga_display_params);
 
@@ -2478,8 +2513,9 @@ void pgraph_vk_render_display(PGRAPHState *pg)
      * (upload_pending) or show them through the PVIDEO overlay.
      */
     bool pvideo_on = get_pvideo_state(pg).enabled;
-    if (disp->image && surface->draw_time == disp->draw_time &&
-        !icount_enabled() && !pvideo_on && !surface->upload_pending) {
+    if (!r->stereo_enabled && disp->image &&
+        surface->draw_time == disp->draw_time && !icount_enabled() &&
+        !pvideo_on && !surface->upload_pending) {
 #if HAVE_IOSURFACE_SHARING
         /*
          * No new frame.
@@ -2600,6 +2636,10 @@ void pgraph_vk_render_display(PGRAPHState *pg)
 
     pgraph_apply_scaling_factor(pg, &width, &height);
 
+    if (r->stereo_enabled) {
+        width *= 2;
+    }
+
     if (!disp->image || disp->width != width || disp->height != height) {
         create_display_image(pg, width, height);
 #if HAVE_IOSURFACE_SHARING
@@ -2648,11 +2688,13 @@ void pgraph_vk_render_display(PGRAPHState *pg)
          * composited guest frame and the GPU does no extra work.
          */
         int mfx_mode = 0;
-        if (xemu_headless_mode()) {
+        if (xemu_headless_mode() || r->stereo_enabled) {
             mfx_mode = 0;
-        } else if (g_config.display.metalfx_mode == CONFIG_DISPLAY_METALFX_MODE_SPATIAL) {
+        } else if (g_config.display.metalfx_mode ==
+                   CONFIG_DISPLAY_METALFX_MODE_SPATIAL) {
             mfx_mode = 1;
-        } else if (g_config.display.metalfx_mode == CONFIG_DISPLAY_METALFX_MODE_TEMPORAL) {
+        } else if (g_config.display.metalfx_mode ==
+                   CONFIG_DISPLAY_METALFX_MODE_TEMPORAL) {
             mfx_mode = 2;
         }
 
@@ -2780,13 +2822,13 @@ void pgraph_vk_render_display(PGRAPHState *pg)
          * real guest frame, not a synthesized midpoint.
          */
         int interp_mode = 0;
-        if (xemu_headless_mode()) {
+        if (xemu_headless_mode() || r->stereo_enabled) {
             interp_mode = 0;
         } else if (g_config.display.frame_interpolation ==
-                CONFIG_DISPLAY_FRAME_INTERPOLATION_2X) {
+                   CONFIG_DISPLAY_FRAME_INTERPOLATION_2X) {
             interp_mode = 2;
         } else if (g_config.display.frame_interpolation ==
-                       CONFIG_DISPLAY_FRAME_INTERPOLATION_4X) {
+                   CONFIG_DISPLAY_FRAME_INTERPOLATION_4X) {
             interp_mode = 4;
         }
 

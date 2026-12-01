@@ -41,6 +41,7 @@
 #include "constants.h"
 #include "glsl.h"
 #include "keys.h"
+#include "ui/xemu-stereo.h"
 
 #if defined(__APPLE__)
 #define HAVE_EXTERNAL_MEMORY 0
@@ -134,6 +135,8 @@ typedef struct StorageBuffer {
 } StorageBuffer;
 
 typedef struct SurfaceBinding {
+    unsigned int stereo_eyes;
+    bool stereo_scene;
     QTAILQ_ENTRY(SurfaceBinding) entry;
     MemAccessCallback *access_cb;
 
@@ -231,6 +234,7 @@ typedef struct ShaderBinding {
 } ShaderBinding;
 
 typedef struct TextureKey {
+    bool stereo;
     TextureShape state;
     hwaddr texture_vram_offset;
     hwaddr texture_length;
@@ -240,6 +244,8 @@ typedef struct TextureKey {
 } TextureKey;
 
 typedef struct TextureBinding {
+    unsigned stereo_eyes;
+    bool stereo_scene;
     LruNode node;
     TextureKey key;
     VkImage image;
@@ -620,6 +626,13 @@ typedef struct PGRAPHVkComputeState {
 } PGRAPHVkComputeState;
 
 typedef struct PGRAPHVkState {
+    ShaderModuleInfo *stereo_quad_vert_module;
+    bool stereo_allocation_failed;
+    bool stereo_display_pipeline;
+    GArray *stereo_query_draws;
+    bool supports_stereo;
+    bool stereo_enabled;
+    XemuStereoSettings stereo;
     uint32_t vk_api_version;
     VkInstance instance;
     VkDebugUtilsMessengerEXT debug_messenger;
@@ -1521,5 +1534,7 @@ void pgraph_vk_image_blit(NV2AState *d);
 // gpuprops.c
 void pgraph_vk_determine_gpu_properties(NV2AState *d);
 GPUProperties *pgraph_vk_get_gpu_properties(void);
+
+void pgraph_vk_stereo_update(PGRAPHState *pg);
 
 #endif
