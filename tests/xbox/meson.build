@@ -6,6 +6,8 @@
 xbox_test_exes = []
 
 subdir('dsp')
+subdir('vp')
+xbox_test_exes += vp_monitor_test
 subdir('eeprom')
 subdir('fatx')
 subdir('pfifo')
