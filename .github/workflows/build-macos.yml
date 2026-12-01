@@ -11,7 +11,7 @@ on:
 jobs:
   build:
     name: Build for macOS (${{ matrix.arch }}, ${{ matrix.configuration }})
-    runs-on: macos-15
+    runs-on: macos-15-intel
     strategy:
       matrix:
         arch: [x86_64, arm64]
@@ -95,7 +95,7 @@ jobs:
 
   build_universal:
     name: Build macOS Universal bundle (${{ matrix.configuration }})
-    runs-on: macos-15
+    runs-on: macos-15-intel
     needs: build
     strategy:
       matrix:
