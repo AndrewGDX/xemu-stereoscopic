@@ -141,7 +141,7 @@ def main():
             if args.dominant != 'none':
                 sign = 0 if index == (0 if args.dominant == 'left' else 1) else sign * 2
             for i, w in enumerate((0.2, 1, 4, 0.01)):
-                expected = sign * args.separation / 1000 * (1 - args.convergence / 100 / w)
+                expected = sign * args.separation / 1000 * (1 - args.convergence / 10 / w)
                 expected = max(-0.2, min(0.2, expected))
                 delta = observed[i] - reference[i]
                 assert math.isclose(delta, expected, abs_tol=0.012), (index, i, delta, expected)

@@ -30,7 +30,7 @@ void xemu_stereo_publish(void)
     settings.separation =
         finite_clamp(g_config.display.stereoscopy.separation, 0, 100) / 1000;
     settings.convergence =
-        finite_clamp(g_config.display.stereoscopy.convergence, 0, 1000) / 100;
+        finite_clamp(g_config.display.stereoscopy.convergence, 0, 1000) / 10;
     settings.ui_depth =
         finite_clamp(g_config.display.stereoscopy.ui_depth, -100, 100) / 100;
     settings.second_layer_parallax =
