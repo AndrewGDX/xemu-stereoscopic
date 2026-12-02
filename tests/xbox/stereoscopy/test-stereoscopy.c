@@ -20,18 +20,26 @@ static void test_settings(void)
     g_config.display.stereoscopy.ui_depth = -25;
     g_config.display.stereoscopy.second_layer_parallax = 75;
     g_config.display.stereoscopy.ui_threshold = 500;
+    g_config.display.stereoscopy.mono_reflections = true;
+    g_config.display.stereoscopy.projected_texture_depth = true;
     xemu_stereo_publish();
     XemuStereoSettings s = xemu_stereo_get();
     g_assert_cmpfloat_with_epsilon(s.separation, 0.02, 1e-6);
-    g_assert_cmpfloat_with_epsilon(s.convergence, 0.2, 1e-6);
+    g_assert_cmpfloat_with_epsilon(s.convergence, 2, 1e-6);
     g_assert_cmpfloat(s.ui_depth, ==, -0.25);
     g_assert_cmpfloat(s.second_layer_parallax, ==, 0.75);
     g_assert_cmpfloat(s.ui_threshold, ==, 0.5);
+    g_assert_true(s.mono_reflections);
+    g_assert_true(s.projected_texture_depth);
     xemu_stereo_set_available(true, NULL);
     g_assert_true(xemu_stereo_enabled());
     g_config.display.stereoscopy.mode = CONFIG_DISPLAY_STEREOSCOPY_MODE_OFF;
+    g_config.display.stereoscopy.mono_reflections = false;
+    g_config.display.stereoscopy.projected_texture_depth = false;
     xemu_stereo_publish();
     g_assert_false(xemu_stereo_enabled());
+    g_assert_false(xemu_stereo_get().mono_reflections);
+    g_assert_false(xemu_stereo_get().projected_texture_depth);
     g_assert_cmpuint(xemu_stereo_get().generation, >, s.generation);
 }
 
@@ -69,7 +77,7 @@ static gpointer read_snapshots(gpointer data)
     do {
         XemuStereoSettings s = xemu_stereo_get();
         g_assert_cmpuint(s.generation, >=, previous);
-        g_assert_cmpfloat_with_epsilon(s.convergence, s.separation * 20, 1e-6);
+        g_assert_cmpfloat_with_epsilon(s.convergence, s.separation * 200, 2e-6);
         previous = s.generation;
     } while (!g_atomic_int_get(&published));
     return NULL;

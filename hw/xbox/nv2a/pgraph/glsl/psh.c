@@ -638,7 +638,8 @@ static const char *get_sampler_type(struct PixelShader *ps, enum PS_TEXTUREMODES
 {
     const char *sampler2D = "sampler2D";
     const char *sampler3D = "sampler3D";
-    const char *samplerCube = "samplerCube";
+    const char *samplerCube = (ps->state->stereo_tex & (1 << i)) ?
+                                  "samplerCubeArray" : "samplerCube";
     const struct PshState *state = ps->state;
     int dim = state->dim_tex[i];
 
@@ -835,7 +836,9 @@ static MString* psh_convert(struct PixelShader *ps)
 
     if (ps->state->stereo) {
         mstring_append(preflight,
-                       "layout(location = 13) flat in int stereoEye;\n");
+                       "layout(location = 13) flat in int stereoEye;\n"
+                       "layout(location = 14) noperspective in float "
+                       "stereoDisplacement;\n");
     }
 
     if (ps->opts.vulkan) {
@@ -875,7 +878,7 @@ static MString* psh_convert(struct PixelShader *ps)
     if (ps->state->stereo) {
         mstring_append(preflight, "vec4 stereoFragmentCoordinate() {\n"
                                   "  vec4 p = gl_FragCoord; p.x -= "
-                                  "float(stereoEye) * stereoWidth; return p;\n"
+                                  "float(stereoEye) * stereoSize.x; return p;\n"
                                   "}\n");
     }
 
@@ -1431,13 +1434,36 @@ static MString* psh_convert(struct PixelShader *ps)
                 "ivec2 texSize%d() { ivec2 s = textureSize(texSamp%d, 0)%s; "
                 "return ivec2(s.x/%d, s.y); }\n",
                 i, i,
-                !strcmp(sampler_type, "sampler3D") ? ".xy" : "",
-                (ps->state->stereo_tex & (1 << i)) ? 2 : 1);
-            if (ps->state->stereo_tex & (1 << i)) {
+                (!strcmp(sampler_type, "sampler3D") ||
+                 !strcmp(sampler_type, "samplerCubeArray")) ? ".xy" : "",
+                (ps->state->stereo_tex & (1 << i)) &&
+                        !ps->state->tex_cubemap[i] ? 2 : 1);
+            if ((ps->state->stereo_tex & (1 << i)) &&
+                ps->state->tex_cubemap[i]) {
+                mstring_append_fmt(preflight,
+                                   "vec4 stereoTex%d(vec3 p) { return "
+                                   "texture(texSamp%d, vec4(p, float(stereoEye))); "
+                                   "}\n", i, i);
+            } else if (ps->state->stereo_tex & (1 << i)) {
                 const char *type =
                     !strcmp(sampler_type, "usampler2D") ? "uvec4" : "vec4";
                 mstring_append_fmt(preflight, "%s stereoTex%d(vec2 p) {\n",
                                    type, i);
+                /* Projective scene textures were generated before the vertex
+                 * stereo shift. Their UVs must follow the shifted geometry,
+                 * otherwise the source image's disparity is applied twice. */
+                mstring_append_fmt(
+                    preflight,
+                    "if (stereoSize.z > 0.5) {\n"
+                    "  vec2 screenUV = stereoFragmentCoordinate().xy / "
+                    "stereoSize.xy - vec2(stereoDisplacement * 0.5, 0.0);\n"
+                    "  vec2 delta = p - screenUV;\n"
+                    "  if (all(lessThan(abs(delta), "
+                    "1.0 / vec2(texSize%d()))) &&\n"
+                    "      all(lessThan(abs(dFdx(delta)), 0.05 / stereoSize.xy)) &&\n"
+                    "      all(lessThan(abs(dFdy(delta)), 0.05 / stereoSize.xy)))\n"
+                    "    p.x += stereoDisplacement * 0.5;\n"
+                    "}\n", i);
                 if (ps->state->stereo_address[i] ==
                     NV_PGRAPH_TEXADDRESS0_ADDRU_WRAP) {
                     mstring_append(preflight, "p.x = fract(p.x);\n");

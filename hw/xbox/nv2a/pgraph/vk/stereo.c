@@ -23,6 +23,11 @@ void pgraph_vk_stereo_update(PGRAPHState *pg)
     if (next.generation != r->stereo.generation) {
         pg->shader_uniform_inputs_dirty = true;
     }
+    if (next.mono_reflections != r->stereo.mono_reflections) {
+        for (int i = 0; i < NV2A_MAX_TEXTURES; i++) {
+            pg->texture_dirty[i] = true;
+        }
+    }
     r->stereo = next;
     r->stereo_allocation_failed = false;
 }

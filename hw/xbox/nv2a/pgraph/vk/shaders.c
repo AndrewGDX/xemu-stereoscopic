@@ -724,7 +724,10 @@ static void update_shader_uniforms(PGRAPHState *pg)
         r->color_binding ? r->color_binding : r->zeta_binding;
     unsigned stereo_width = target->width, stereo_height = target->height;
     pgraph_apply_scaling_factor(pg, &stereo_width, &stereo_height);
-    psh_values.stereoWidth[0] = stereo_width;
+    psh_values.stereoSize[0][0] = stereo_width;
+    psh_values.stereoSize[0][1] = stereo_height;
+    psh_values.stereoSize[0][2] = r->stereo.projected_texture_depth;
+    psh_values.stereoSize[0][3] = 0;
     apply_uniform_updates(&binding->psh.module_info->uniforms, PshUniformInfo,
                           binding->psh.uniform_locs, &psh_values,
                           PshUniform__COUNT);

@@ -26,6 +26,23 @@ contains all effects from the supplied StereoAdjust.fx. The overlay is drawn
 after those effects and stays at zero disparity. Configuration is saved on
 close, while edits apply live.
 
+Dynamic cubemaps preserve both eyes through face-to-texture copies when all
+six single-level faces have compatible stereo render targets and the device
+supports cube arrays. Static cubemaps and unsupported layouts retain the
+ordinary upload path.
+
+`Mono Reflections` in Video & Stereo uses the left reflection image for both
+eyes. It is off by default, so stereo cubemap reflections remain enabled.
+Changes apply live and are saved when the overlay closes.
+
+`Correct Projected Texture Depth` is enabled by default. Screen-projected
+lighting and reflections must sample their source eye at the displaced
+fragment position; retaining the original UV applies disparity twice. The
+correction recognizes UVs matching the original screen position within one
+source texel, with matching screen-space gradients. It only affects stereo
+render-target textures on perspective geometry. This is a generic compatibility heuristic, with no title checks;
+disable it if another game intentionally uses a similar projection.
+
 ## Automated checks
 
 ```sh
@@ -91,3 +108,15 @@ depth/stencil, report and surface-copy parity cases, use
 and xemu. Exercise CPU uploads/downloads, render-target textures, partial
 clears, small query pools, fractional resolution scales, state loading and
 repeated Off/Half/Full changes before upstream submission.
+
+For cubemap parity, use an nxdk/pbkit XBE rendering six differently colored
+faces with near/far markers, then sample the cube on a reflective mesh.
+Compare mono against original hardware and check marker disparity in stereo,
+including fractional scales and swapped/dominant eyes.
+
+For projected-light parity, render a light footprint to a smaller target and
+project it onto a sloping floor using screen XY multiplied by clip W. Compare
+mono against original hardware; in stereo, check that the projection follows
+the source eye once, including fractional render scales and swapped/dominant
+eyes. Also include a world-space projector whose UVs differ from screen XY:
+the compatibility option must leave that projection unchanged.

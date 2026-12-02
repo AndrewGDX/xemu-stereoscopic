@@ -171,6 +171,17 @@ static void draw_settings()
         changed |=
             combo("Dominant Eye", config.dominant_eye, "None\0Left\0Right\0");
         changed |= ImGui::Checkbox("Swap Eyes", &config.swap_eyes);
+        changed |= ImGui::Checkbox("Mono Reflections", &config.mono_reflections);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Use the same cubemap reflection image "
+                              "for both eyes.");
+        }
+        changed |= ImGui::Checkbox("Correct Projected Texture Depth",
+                                   &config.projected_texture_depth);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Correct the depth of screen-space lighting "
+                              "and reflections projected onto the scene.");
+        }
         changed |= number("Separation", config.separation, 0, 100);
         changed |= number("Convergence", config.convergence, 0, 1000);
         changed |= combo("UI Detection", config.ui_detection,

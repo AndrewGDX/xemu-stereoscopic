@@ -456,6 +456,10 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
             "  oPos.x += shift;\n"
             "  float d = clamp(shift / oPos.w, -0.2, 0.2);\n"
             "  if (isnan(d) || isinf(d)) d = 0.0;\n"
+            "  stereoDisplacement = !screen && !ui && !copyScene ? "
+            "shift / oPos.w : 0.0;\n"
+            "  if (isnan(stereoDisplacement) || isinf(stereoDisplacement)) "
+            "stereoDisplacement = 0.0;\n"
             "  vtxPos0.x += d * surfaceSize.x * 0.5;\n"
             "  vtxPos1.x += d * surfaceSize.x * 0.5;\n"
             "  vtxPos2.x += d * surfaceSize.x * 0.5;\n");
@@ -482,7 +486,9 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
             output,
             "#extension GL_ARB_shader_viewport_layer_array : require\n");
         mstring_append(output,
-                       "layout(location = 13) flat out int stereoEye;\n");
+                       "layout(location = 13) flat out int stereoEye;\n"
+                       "layout(location = 14) noperspective out float "
+                       "stereoDisplacement;\n");
     }
 
     if (opts.vulkan) {

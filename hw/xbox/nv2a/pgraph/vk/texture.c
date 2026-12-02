@@ -1501,7 +1501,7 @@ static void copy_zeta_surface_eye(PGRAPHState *pg, SurfaceBinding *surface,
 
 // FIXME: Should be able to skip the copy and sample the original surface image
 static void copy_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surface,
-                                    TextureBinding *texture)
+                                    TextureBinding *texture, unsigned face)
 {
     if (!surface->color) {
         for (unsigned eye = 0;
@@ -1548,10 +1548,20 @@ static void copy_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surface,
     };
     pgraph_apply_scaling_factor(pg, &region.extent.width,
                                 &region.extent.height);
-    region.extent.width *= texture->key.stereo ? texture->stereo_eyes : 1;
-    vkCmdCopyImage(cmd, surface->image,
-                   VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, texture->image,
-                   texture->current_layout, 1, &region);
+    if (state->cubemap) {
+        for (unsigned eye = 0; eye < texture->stereo_eyes; eye++) {
+            region.srcOffset.x = eye * region.extent.width;
+            region.dstSubresource.baseArrayLayer = eye * 6 + face;
+            vkCmdCopyImage(cmd, surface->image,
+                           VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, texture->image,
+                           texture->current_layout, 1, &region);
+        }
+    } else {
+        region.extent.width *= texture->key.stereo ? texture->stereo_eyes : 1;
+        vkCmdCopyImage(cmd, surface->image,
+                       VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, texture->image,
+                       texture->current_layout, 1, &region);
+    }
 
     pgraph_vk_transition_image_layout(
         pg, cmd, surface->image, surface->host_fmt.vk_format,
@@ -1567,8 +1577,18 @@ static void copy_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surface,
     pgraph_vk_end_debug_marker(r, cmd);
     pgraph_vk_end_nondraw_commands(pg, cmd);
 
-    texture->stereo_scene = surface->stereo_scene;
-    texture->draw_time = surface->draw_time;
+    texture->stereo_scene |= surface->stereo_scene;
+    texture->draw_time = MAX(texture->draw_time, surface->draw_time);
+}
+
+static void copy_surfaces_to_texture(PGRAPHState *pg, SurfaceBinding **surfaces,
+                                     TextureBinding *texture)
+{
+    texture->stereo_scene = false;
+    texture->draw_time = 0;
+    for (unsigned face = 0; face < (texture->key.state.cubemap ? 6 : 1); face++) {
+        copy_surface_to_texture(pg, surfaces[face], texture, face);
+    }
 }
 
 static unsigned int vk_format_texel_size(VkFormat format)
@@ -1883,34 +1903,60 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
 
     bool possibly_dirty = false;
     bool surface_to_texture = false;
+    SurfaceBinding *surfaces[6] = { 0 };
+    int surface_draw_time = 0;
 
     // Check active surfaces to see if this texture was a render target
     SurfaceBinding *surface = pgraph_vk_surface_get(d, texture_vram_offset);
-    if (surface && state.levels == 1) {
+    /* Preserve both eyes when six render targets back a dynamic cubemap.
+     * Downloading the faces to guest memory would keep only the left eye. */
+    if (state.cubemap && r->stereo_enabled && !r->stereo.mono_reflections &&
+        state.levels == 1 && !state.border &&
+        r->enabled_physical_device_features.imageCubeArray) {
+        TextureShape face_shape = state;
+        face_shape.cubemap = false;
+        size_t face_size = get_cubemap_layer_size(pg, state);
+        surface_to_texture = true;
+        for (unsigned face = 0; face < 6; face++) {
+            surfaces[face] =
+                pgraph_vk_surface_get(d, texture_vram_offset + face * face_size);
+            if (!surfaces[face] || !surfaces[face]->color ||
+                surfaces[face]->stereo_eyes != 2 ||
+                !check_surface_to_texture_compatiblity(r, surfaces[face],
+                                                        &face_shape)) {
+                surface_to_texture = false;
+                break;
+            }
+        }
+    } else if (surface && state.levels == 1) {
         surface_to_texture =
             check_surface_to_texture_compatiblity(r, surface, &state);
+        surfaces[0] = surface;
 
         if (!surface_to_texture && surface->color) {
             trace_nv2a_pgraph_surface_texture_compat_failed(
                 surface->shape.color_format,
                 state.color_format);
         }
+    }
 
-        if (surface_to_texture && surface->upload_pending) {
-            pgraph_vk_upload_surface_data(d, surface, false);
+    if (surface_to_texture) {
+        for (unsigned face = 0; face < (state.cubemap ? 6 : 1); face++) {
+            if (surfaces[face]->upload_pending) {
+                pgraph_vk_upload_surface_data(d, surfaces[face], false);
+            }
+            surface_draw_time = MAX(surface_draw_time, surfaces[face]->draw_time);
         }
     }
 
     if (!surface_to_texture) {
-        // FIXME: Restructure to support rendering surfaces to cubemap faces
-
         // Writeback any surfaces which this texture may index
         pgraph_vk_download_surfaces_in_range_if_dirty(
             pg, texture_vram_offset, texture_length,
             NSPROF_EV_SDOWN_TEXBIND);
     }
 
-    key.stereo = surface_to_texture && surface->stereo_eyes == 2 &&
+    key.stereo = surface_to_texture && surfaces[0]->stereo_eyes == 2 &&
                  state.dimensionality == 2;
 
     if (surface_to_texture && pg->surface_scale_factor != 1.0f) {
@@ -2362,8 +2408,8 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
 
     if (binding_found) {
         if (surface_to_texture) {
-            if (surface->draw_time != snode->draw_time) {
-                copy_surface_to_texture(pg, surface, snode);
+            if (surface_draw_time != snode->draw_time) {
+                copy_surfaces_to_texture(pg, surfaces, snode);
             }
             snode->possibly_dirty = false;
         } else {
@@ -2438,7 +2484,7 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
         .extent.height = state.height,
         .extent.depth = state.depth,
         .mipLevels = f_basic.linear ? 1 : state.levels,
-        .arrayLayers = state.cubemap ? 6 : 1,
+        .arrayLayers = state.cubemap ? (key.stereo ? 12 : 6) : 1,
         .format = vkf.vk_format,
         .tiling = VK_IMAGE_TILING_OPTIMAL,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
@@ -2454,7 +2500,9 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
     }
 
     snode->stereo_eyes = key.stereo ? 2 : 1;
-    image_create_info.extent.width *= snode->stereo_eyes;
+    if (!state.cubemap) {
+        image_create_info.extent.width *= snode->stereo_eyes;
+    }
 
     VmaAllocationCreateInfo alloc_create_info = {
         .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
@@ -2467,7 +2515,11 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
         xemu_stereo_set_available(false,
                                   "Stereo disabled: insufficient GPU memory");
         r->stereo_allocation_failed = true;
-        image_create_info.extent.width /= 2;
+        if (state.cubemap) {
+            image_create_info.arrayLayers = 6;
+        } else {
+            image_create_info.extent.width /= 2;
+        }
         snode->stereo_eyes = 1;
         result =
             vmaCreateImage(r->allocator, &image_create_info, &alloc_create_info,
@@ -2480,7 +2532,8 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
         .image = snode->image,
         .viewType =
             state.cubemap ?
-                VK_IMAGE_VIEW_TYPE_CUBE :
+                (key.stereo ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY :
+                              VK_IMAGE_VIEW_TYPE_CUBE) :
                 dimensionality_to_vk_image_view_type[state.dimensionality],
         .format = vkf.vk_format,
         .subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
@@ -2499,7 +2552,7 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
     r->texture_bindings[texture_idx] = snode;
 
     if (surface_to_texture) {
-        copy_surface_to_texture(pg, surface, snode);
+        copy_surfaces_to_texture(pg, surfaces, snode);
     } else {
         upload_texture_image(pg, texture_idx, snode, texture_snapshot,
                              palette_snapshot);

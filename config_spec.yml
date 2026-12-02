@@ -249,6 +249,10 @@ display:
       values: [none, left, right]
       default: none
     swap_eyes: bool
+    mono_reflections: bool
+    projected_texture_depth:
+      type: bool
+      default: true
     separation:
       type: number
       default: 20.0

@@ -834,6 +834,7 @@ static bool create_logical_device(PGRAPHState *pg, Error **errp)
         // macOS (Metal/MoltenVK) lacks native support for geometry shaders and
         // some other strict features. Relaxing these requirements here enables
         // Vulkan to initialize on Apple Silicon.
+        F(imageCubeArray, false),
 #ifdef __APPLE__
 // TODO: MoltenVK Fix: change this when there's a better solution for MoltenVK.
         F(multiViewport, false),

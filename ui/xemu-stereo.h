@@ -45,7 +45,7 @@ enum XemuStereoEffect {
 typedef struct XemuStereoSettings {
     uint64_t generation;
     int mode, dominant_eye, ui_detection;
-    bool swap_eyes;
+    bool swap_eyes, mono_reflections, projected_texture_depth;
     float separation, convergence, ui_depth, second_layer_parallax,
         ui_threshold;
     float effects[XEMU_STEREO_FX_COUNT];

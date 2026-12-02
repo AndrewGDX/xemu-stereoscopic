@@ -97,7 +97,7 @@ void pgraph_glsl_set_psh_state(PGRAPHState *pg, PshState *state);
     DECL(S, fogColor, vec4, 1)      \
     DECL(S, surfaceScale, vec2, 1)  \
     DECL(S, texScale, float, 4)     \
-    DECL(S, stereoWidth, float, 1)
+    DECL(S, stereoSize, vec4, 1)
 
 DECL_UNIFORM_TYPES(PshUniform, PSH_UNIFORM_DECL_X)
 

@@ -26,6 +26,9 @@ void xemu_stereo_publish(void)
     settings.mode = g_config.display.stereoscopy.mode;
     settings.dominant_eye = g_config.display.stereoscopy.dominant_eye;
     settings.swap_eyes = g_config.display.stereoscopy.swap_eyes;
+    settings.mono_reflections = g_config.display.stereoscopy.mono_reflections;
+    settings.projected_texture_depth =
+        g_config.display.stereoscopy.projected_texture_depth;
     settings.ui_detection = g_config.display.stereoscopy.ui_detection;
     settings.separation =
         finite_clamp(g_config.display.stereoscopy.separation, 0, 100) / 1000;
