@@ -3,6 +3,7 @@
 #include "ui/xemu-notifications.h"
 #include "ui/xemu-settings.h"
 #include "ui/xemu-stereo.h"
+#include "hw/xbox/nv2a/pgraph/glsl/vsh-prog.h"
 #include <math.h>
 
 struct config g_config;
@@ -22,6 +23,7 @@ static void test_settings(void)
     g_config.display.stereoscopy.ui_threshold = 500;
     g_config.display.stereoscopy.mono_reflections = true;
     g_config.display.stereoscopy.projected_texture_depth = true;
+    g_config.display.stereoscopy.normalize_projection_depth = true;
     xemu_stereo_publish();
     XemuStereoSettings s = xemu_stereo_get();
     g_assert_cmpfloat_with_epsilon(s.separation, 0.02, 1e-6);
@@ -31,15 +33,18 @@ static void test_settings(void)
     g_assert_cmpfloat(s.ui_threshold, ==, 0.5);
     g_assert_true(s.mono_reflections);
     g_assert_true(s.projected_texture_depth);
+    g_assert_true(s.normalize_projection_depth);
     xemu_stereo_set_available(true, NULL);
     g_assert_true(xemu_stereo_enabled());
     g_config.display.stereoscopy.mode = CONFIG_DISPLAY_STEREOSCOPY_MODE_OFF;
     g_config.display.stereoscopy.mono_reflections = false;
     g_config.display.stereoscopy.projected_texture_depth = false;
+    g_config.display.stereoscopy.normalize_projection_depth = false;
     xemu_stereo_publish();
     g_assert_false(xemu_stereo_enabled());
     g_assert_false(xemu_stereo_get().mono_reflections);
     g_assert_false(xemu_stereo_get().projected_texture_depth);
+    g_assert_false(xemu_stereo_get().normalize_projection_depth);
     g_assert_cmpuint(xemu_stereo_get().generation, >, s.generation);
 }
 
@@ -88,6 +93,54 @@ static void test_downsampling_settings(void)
                     CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_OFF);
 }
 
+static void test_projection_depth(void)
+{
+    /* DPH oPos.w, v0, c[3]; then a viewport MAD writing only XYZ. */
+    uint32_t program[][4] = {
+        { 0, 0x00C0601B, 0x0836186C, 0x20701800 },
+        { 0, 0x0081601A, 0xC5FE286A, 0xF0B0E801 },
+    };
+    g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 2), ==, 3);
+
+    /* A later nonprojection W write, including through R12, invalidates it. */
+    program[1][3] |= 0x1000;
+    g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 2), ==, -1);
+    program[1][3] = 0x01C00001;
+    g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 2), ==, -1);
+
+    program[0][3] |= 1; /* Stop at FINAL, even with trailing instructions. */
+    g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 2), ==, 3);
+    program[0][3] ^= 2; /* Relative constants cannot supply a stable row. */
+    g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 1), ==, -1);
+    program[0][3] ^= 2;
+    program[0][2] ^= 1u << 19; /* Reject nonidentity constant XYZ swizzles. */
+    g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 1), ==, -1);
+    program[0][2] ^= 1u << 19;
+
+    /* DP4 with the constant as either operand, and W through R12. */
+    program[0][1] = 0x00E0601B;
+    g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 1), ==, 3);
+    program[0][2] = 0x0C36106C;
+    g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 1), ==, 3);
+    program[0][2] = 0x0836186C;
+    program[0][3] = 0x01C00001;
+    g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 1), ==, 3);
+    /* A paired ILU still writes R1; it must not hide the MAC's R12 write. */
+    program[0][1] |= 3u << 25;
+    program[0][3] |= 1u << 16;
+    g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 1), ==, 3);
+    /* A simultaneous ILU output to W overrides the recognized dot product. */
+    program[0][3] |= 0x1804;
+    g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 1), ==, -1);
+
+    /* Other projection banks are recognized without a fixed constant index. */
+    program[0][1] = 0x00D6801B;
+    program[0][2] = 0x08369800;
+    program[0][3] = 0x20B01801;
+    g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 1), ==, 180);
+    g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 0), ==, -1);
+}
+
 static gint published;
 
 static gpointer read_snapshots(gpointer data)
@@ -122,6 +175,7 @@ int main(int argc, char **argv)
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/stereoscopy/settings", test_settings);
     g_test_add_func("/stereoscopy/downsampling", test_downsampling_settings);
+    g_test_add_func("/stereoscopy/projection-depth", test_projection_depth);
     g_test_add_func("/stereoscopy/invalid-settings", test_invalid_settings);
     g_test_add_func("/stereoscopy/coherent-snapshots", test_coherent_snapshots);
     return g_test_run();

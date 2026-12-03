@@ -47,6 +47,7 @@ typedef struct XemuStereoSettings {
     int mode, dominant_eye, ui_detection;
     int downsampling;
     bool swap_eyes, mono_reflections, projected_texture_depth;
+    bool normalize_projection_depth;
     float separation, convergence, ui_depth, second_layer_parallax,
         ui_threshold;
     float effects[XEMU_STEREO_FX_COUNT];

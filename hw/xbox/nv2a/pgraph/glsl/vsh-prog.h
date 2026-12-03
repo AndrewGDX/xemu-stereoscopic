@@ -24,6 +24,9 @@
 
 #include "qemu/mstring.h"
 
+int pgraph_glsl_get_projection_constant(const uint32_t *tokens,
+                                       unsigned int length);
+
 void pgraph_glsl_gen_vsh_prog(uint16_t version, const uint32_t *tokens,
                               unsigned int length, MString *header,
                               MString *body);

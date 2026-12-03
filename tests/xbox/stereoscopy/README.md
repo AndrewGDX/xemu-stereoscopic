@@ -46,6 +46,55 @@ source texel, with matching screen-space gradients. It only affects stereo
 render-target textures on perspective geometry. This is a generic compatibility heuristic, with no title checks;
 disable it if another game intentionally uses a similar projection.
 
+## Scaled projection depth
+
+`Normalize Projection Depth` is disabled by default in Video & Stereo. Enable
+it for games with ineffective convergence, such as Halo 2. Some
+games multiply their homogeneous projection by a common scale. The image and
+depth buffer are unchanged by that scale, but using raw clip W as stereo
+distance makes the convergence range ineffective. In the supplied Halo 2
+cutscene state, the spatial part of the projection's W row has length 16384.
+The old maximum Convergence of 1000 (100 internally) therefore corresponds to
+only 0.0061 scene units. Raising the slider limit alone would require a
+different range for each game's projection.
+
+The correction recognizes a final direct DP4/DPH write to position W using
+a constant projection row, including writes through R12. It multiplies
+stereo convergence by the length of that row's XYZ coefficients, which is
+equivalent to dividing stereo distance by that scale. Guest position W,
+depth, texture coordinates and perspective interpolation remain unchanged.
+Fixed-function shaders and unrecognized programs retain the original path.
+Relative constants, nonidentity XYZ swizzles and later unsupported W writes
+are deliberately excluded. There are no title checks or fixed scale values.
+
+This is a compatibility heuristic: a general vertex program can calculate
+W arbitrarily, and a combined model/projection row can include model scale.
+It cannot recover consistent world units from every shader. Disable the
+checkbox if it changes another game's intended depth. With it disabled,
+the original convergence formula is used. Convergence 0 and Separation 0
+are unaffected by normalization; UI detection/depth retain their settings.
+
+For runtime regression, load Halo 2's `vm-20261203145637` on a cloned disk,
+enable Normalize Projection Depth, advance 30 frames with synchronous
+pipeline compilation and capture at
+Convergence 0, 12 and 100. Disable vignette X/Y for comparisons. Different
+scene surfaces should acquire different disparity with increasing
+convergence; subtitles should retain their UI disparity. The disabled
+capture must match the old build, and zero separation must match with the
+option on and off. Repeat with dominant and swapped eyes, fractional scales,
+and live checkbox changes. The supplied state is a cutscene; also check
+gameplay, menus and weapon rendering before claiming full title coverage.
+
+For hardware parity, use an nxdk/pbkit XBE with a perspective DP4/DPH shader
+and near/far colored geometry. Render the same scene with all four projection
+rows scaled by 1 and 16384 before the shader's perspective divide, preserving
+the same viewport transform. Both must match on hardware and with stereo Off.
+With normalization on they must also have matching disparity in xemu. Include
+an orthographic row with zero XYZ, a later MOV to W and a relative-constant
+variant to verify the fallback. The existing `xbe/` fixture covers the
+unrecognized MOV-to-W path; this scaled-projection case is an additional
+suggested hardware fixture, not a recorded hardware result.
+
 ## Depth-based post-processing
 
 Depth render targets are copied and packed as one wide eye pair. Separate

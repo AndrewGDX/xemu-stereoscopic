@@ -428,6 +428,24 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
     }
 
     if (opts.vulkan && state->stereo) {
+        mstring_append(body, "  float stereoConvergence = stereoParams.y;\n");
+        if (!state->is_fixed_function) {
+            int projection = pgraph_glsl_get_projection_constant(
+                (const uint32_t *)state->programmable.program_data,
+                state->programmable.program_length);
+            if (projection >= 0) {
+                /* A homogeneous projection can be scaled without changing
+                 * its image. Remove that scale only from stereo distance;
+                 * retain guest W for interpolation and depth emulation. */
+                mstring_append_fmt(
+                    body,
+                    "  if (stereoParams.w > 0.5) {\n"
+                    "    float scale = length(c[%d].xyz);\n"
+                    "    if (scale > 0.0 && !isinf(scale)) "
+                    "stereoConvergence *= scale;\n"
+                    "  }\n", projection);
+            }
+        }
         mstring_append(
             body,
             "  stereoEye = gl_InstanceIndex;\n"
@@ -444,7 +462,7 @@ MString *pgraph_glsl_gen_vsh(const VshState *state, GenVshGlslOptions opts)
             "false;\n"
             "  bool copyScene = screen && stereoDraw.w > 0.5;\n"
             "  float shift = eye * stereoParams.x * (oPos.w - "
-            "stereoParams.y);\n"
+            "stereoConvergence);\n"
             "  if (ui) {\n"
             "    float uiDepth = stereoDraw.z > 0.5 ? stereoUI.z : "
             "stereoUI.y;\n"

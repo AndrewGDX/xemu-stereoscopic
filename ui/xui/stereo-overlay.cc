@@ -193,6 +193,13 @@ static void draw_settings()
             ImGui::SetTooltip("Correct the depth of screen-space lighting "
                               "and reflections projected onto the scene.");
         }
+        changed |= ImGui::Checkbox("Normalize Projection Depth",
+                                   &config.normalize_projection_depth);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Keep convergence usable when a game's projection "
+                              "scales vertex depth. Applies to recognized "
+                              "perspective shaders; disable if depth looks wrong.");
+        }
         changed |= number("Separation", config.separation, 0, 100);
         changed |= number("Convergence", config.convergence, 0, 1000);
         changed |= combo("UI Detection", config.ui_detection,

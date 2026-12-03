@@ -1,5 +1,6 @@
 test_stereoscopy = executable('test-stereoscopy',
   [files('test-stereoscopy.c'),
+   meson.project_source_root() / 'hw/xbox/nv2a/pgraph/glsl/vsh-prog.c',
    meson.project_source_root() / 'ui/xemu-stereo.c', xemu_config],
   dependencies: [qemuutil], build_by_default: false)
 

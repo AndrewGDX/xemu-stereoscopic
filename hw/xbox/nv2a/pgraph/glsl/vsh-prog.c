@@ -731,6 +731,53 @@ static const char* vsh_header =
     "  return t;\n"
     "}\n";
 
+int pgraph_glsl_get_projection_constant(const uint32_t *tokens,
+                                       unsigned int length)
+{
+    int projection = -1;
+    for (unsigned i = 0; i < length; i++) {
+        const uint32_t *token = tokens + i * VSH_TOKEN_SIZE;
+        VshMAC mac = vsh_get_field(token, FLD_MAC);
+        VshILU ilu = vsh_get_field(token, FLD_ILU);
+        bool output_w = vsh_get_field(token, FLD_OUT_ORB) == OUTPUT_O &&
+                        (vsh_get_field(token, FLD_OUT_ADDRESS) & 0xf) ==
+                            OUTPUT_REG_POS &&
+                        (vsh_get_field(token, FLD_OUT_O_MASK) & 1);
+        bool mac_w = mac != MAC_NOP &&
+                     ((output_w && vsh_get_field(token, FLD_OUT_MUX) == OMUX_MAC) ||
+                      (vsh_get_field(token, FLD_OUT_R) == 12 &&
+                       (vsh_get_field(token, FLD_OUT_MAC_MASK) & 1)));
+        bool ilu_w = ilu != ILU_NOP &&
+                     ((output_w && vsh_get_field(token, FLD_OUT_MUX) == OMUX_ILU) ||
+                      (mac == MAC_NOP && vsh_get_field(token, FLD_OUT_R) == 12 &&
+                       (vsh_get_field(token, FLD_OUT_ILU_MASK) & 1)));
+        if (mac_w || ilu_w) {
+            /* Only the final W writer may supply the projection row. R12 is
+             * an alias of oPos, including writes through the temporary port. */
+            projection = -1;
+            unsigned a = vsh_get_field(token, FLD_A_MUX);
+            unsigned b = vsh_get_field(token, FLD_B_MUX);
+            bool constant_a = mac == MAC_DP4 && a == PARAM_C &&
+                              (b == PARAM_R || b == PARAM_V);
+            bool constant_b = (mac == MAC_DP4 || mac == MAC_DPH) &&
+                              b == PARAM_C && (a == PARAM_R || a == PARAM_V);
+            bool identity_xyz = true;
+            for (unsigned j = 0; j < 3; j++) {
+                identity_xyz &= vsh_get_field(token, FLD_A_SWZ_X + j) == j &&
+                                vsh_get_field(token, FLD_B_SWZ_X + j) == j;
+            }
+            if (mac_w && !ilu_w && (constant_a || constant_b) &&
+                identity_xyz && !vsh_get_field(token, FLD_A0X)) {
+                projection = convert_c_register(vsh_get_field(token, FLD_CONST));
+            }
+        }
+        if (vsh_get_field(token, FLD_FINAL)) {
+            break;
+        }
+    }
+    return projection;
+}
+
 void pgraph_glsl_gen_vsh_prog(uint16_t version, const uint32_t *tokens,
                               unsigned int length, MString *header,
                               MString *body)

@@ -646,7 +646,7 @@ static void update_stereo_uniforms(PGRAPHState *pg)
     params[0] = r->stereo.separation;
     params[1] = r->stereo.convergence;
     params[2] = r->stereo.dominant_eye;
-    params[3] = 0;
+    params[3] = r->stereo.normalize_projection_depth;
     float *ui = values[1];
     ui[0] = r->stereo.ui_detection;
     ui[1] = r->stereo.ui_depth;
