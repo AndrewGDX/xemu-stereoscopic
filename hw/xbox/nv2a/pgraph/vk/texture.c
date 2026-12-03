@@ -1283,8 +1283,8 @@ static void upload_texture_image(PGRAPHState *pg, int texture_idx,
     nsprof_end(NSPROF_TEX_UPLOAD, nsprof_t0);
 }
 
-static void copy_zeta_surface_eye(PGRAPHState *pg, SurfaceBinding *surface,
-                                  TextureBinding *texture, unsigned eye)
+static void copy_zeta_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surface,
+                                        TextureBinding *texture)
 {
     nv2a_vk_assert(!surface->color);
 
@@ -1317,6 +1317,11 @@ static void copy_zeta_surface_eye(PGRAPHState *pg, SurfaceBinding *surface,
                  scaled_height = surface->height;
     pgraph_apply_scaling_factor(pg, &scaled_width, &scaled_height);
 
+    /* Keep the pair together through readback, packing and upload.
+     * Separate per-eye transfers corrupt right-eye depth on MoltenVK. */
+    unsigned eyes = texture->key.stereo ? texture->stereo_eyes : 1;
+    scaled_width *= eyes;
+
     size_t copied_image_size =
         scaled_width * scaled_height * surface->host_fmt.host_bytes_per_pixel;
     size_t stencil_buffer_offset = 0;
@@ -1334,7 +1339,7 @@ static void copy_zeta_surface_eye(PGRAPHState *pg, SurfaceBinding *surface,
         .imageSubresource.mipLevel = 0,
         .imageSubresource.baseArrayLayer = 0,
         .imageSubresource.layerCount = 1,
-        .imageOffset = (VkOffset3D){ eye * scaled_width, 0, 0 },
+        .imageOffset = (VkOffset3D){ 0, 0, 0 },
         .imageExtent = (VkExtent3D){ scaled_width, scaled_height, 1 },
     };
 
@@ -1353,7 +1358,7 @@ static void copy_zeta_surface_eye(PGRAPHState *pg, SurfaceBinding *surface,
             .imageSubresource.mipLevel = 0,
             .imageSubresource.baseArrayLayer = 0,
             .imageSubresource.layerCount = 1,
-            .imageOffset = (VkOffset3D){ eye * scaled_width, 0, 0 },
+            .imageOffset = (VkOffset3D){ 0, 0, 0 },
             .imageExtent = (VkExtent3D){ scaled_width, scaled_height, 1 },
         };
     }
@@ -1409,7 +1414,7 @@ static void copy_zeta_surface_eye(PGRAPHState *pg, SurfaceBinding *surface,
         pgraph_vk_pack_depth_stencil(
             pg, surface, cmd,
             r->storage_buffers[BUFFER_COMPUTE_DST].buffer,
-            r->storage_buffers[BUFFER_COMPUTE_SRC].buffer, false);
+            r->storage_buffers[BUFFER_COMPUTE_SRC].buffer, false, eyes);
 
         VkBufferMemoryBarrier post_pack_src_barrier = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,
@@ -1468,7 +1473,7 @@ static void copy_zeta_surface_eye(PGRAPHState *pg, SurfaceBinding *surface,
         .imageSubresource.mipLevel = 0,
         .imageSubresource.baseArrayLayer = 0,
         .imageSubresource.layerCount = 1,
-        .imageOffset = (VkOffset3D){ eye * scaled_width, 0, 0 },
+        .imageOffset = (VkOffset3D){ 0, 0, 0 },
         .imageExtent = (VkExtent3D){ scaled_width, scaled_height, 1 },
     };
     vkCmdCopyBufferToImage(
@@ -1504,10 +1509,7 @@ static void copy_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surface,
                                     TextureBinding *texture, unsigned face)
 {
     if (!surface->color) {
-        for (unsigned eye = 0;
-             eye < (texture->key.stereo ? texture->stereo_eyes : 1); eye++) {
-            copy_zeta_surface_eye(pg, surface, texture, eye);
-        }
+        copy_zeta_surface_to_texture(pg, surface, texture);
         return;
     }
 

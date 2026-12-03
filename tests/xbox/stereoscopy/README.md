@@ -46,6 +46,27 @@ source texel, with matching screen-space gradients. It only affects stereo
 render-target textures on perspective geometry. This is a generic compatibility heuristic, with no title checks;
 disable it if another game intentionally uses a similar projection.
 
+## Depth-based post-processing
+
+Depth render targets are copied and packed as one wide eye pair. Separate
+right-eye depth transfers with a nonzero X offset produced corrupt depth
+samples on MoltenVK, causing fog outlines in Call of Duty 2: Big Red One and
+unequal blur/DOF in Need for Speed: Carbon. This correction applies to every
+stereo depth texture; it needs no compatibility setting. Guest readbacks
+continue to use the left eye. Each eye is scaled before joining the pair,
+including at fractional resolution scales.
+
+For regression testing, load a scene with depth-based fog or DOF, set
+separation to zero, advance an identical number of frames, and run
+`check-captures.py --zero capture.png`. Repeat at 0.75x, 1x and 2x, then
+restore separation and check that fog/DOF follows each eye's geometry.
+The original CoD scene fails this check before the fix and passes afterward.
+For hardware parity, use a pbkit XBE that renders overlapping near/far
+geometry to a Z24S8 target, samples its depth in a full-screen fog pass, and
+shows the packed depth/stencil channels. Compare stereo Off against original
+Xbox hardware; zero separation must reproduce that result in both eyes.
+Also exercise Z16, partial depth/stencil clears, and state reloads.
+
 ## Downsampling
 
 `Downsampling`, immediately below `Resolution Scale`, reduces the finished

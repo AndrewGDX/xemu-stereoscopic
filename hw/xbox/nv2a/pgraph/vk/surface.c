@@ -808,7 +808,7 @@ static void download_surface_to_buffer(NV2AState *d, SurfaceBinding *surface,
                              1, &pre_compute_dst_barrier, 0, NULL);
 
         pgraph_vk_pack_depth_stencil(pg, surface, cmd, copy_buffer, pack_buffer,
-                                     downscale);
+                                     downscale, 1);
 
         VkBufferMemoryBarrier post_compute_src_barrier = {
             .sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER,

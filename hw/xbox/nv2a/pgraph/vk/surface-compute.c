@@ -552,7 +552,7 @@ static ComputePipeline *get_compute_pipeline(PGRAPHVkState *r, VkFormat host_fmt
 //
 void pgraph_vk_pack_depth_stencil(PGRAPHState *pg, SurfaceBinding *surface,
                                   VkCommandBuffer cmd, VkBuffer src,
-                                  VkBuffer dst, bool downscale)
+                                  VkBuffer dst, bool downscale, unsigned eyes)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
 
@@ -563,6 +563,10 @@ void pgraph_vk_pack_depth_stencil(PGRAPHState *pg, SurfaceBinding *surface,
     if (!downscale) {
         pgraph_apply_scaling_factor(pg, &output_width, &output_height);
     }
+
+    /* Scale each eye before joining them, including fractional scales. */
+    input_width *= eyes;
+    output_width *= eyes;
 
     size_t depth_bytes_per_pixel = 4;
     size_t depth_size = input_width * input_height * depth_bytes_per_pixel;
