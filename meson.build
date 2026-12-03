@@ -1688,7 +1688,8 @@ if not get_option('sdl').auto() or have_system
     sdl3_cmake_opts.add_cmake_defines({
       'SDL_CAMERA': 'OFF',
       'SDL_DISKAUDIO': 'OFF',
-      'SDL_DUMMYVIDEO': 'OFF',
+      # The stereo overlay test uses a headless SDL window.
+      'SDL_DUMMYVIDEO': 'ON',
       'SDL_FRIBIDI': 'OFF',
       'SDL_GPU': 'OFF',
       'SDL_HAPTIC': 'OFF',
