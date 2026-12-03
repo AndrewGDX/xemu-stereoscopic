@@ -651,6 +651,58 @@ static bool stereo_fullscreen_draw(PGRAPHState *pg)
            max_y >= (float)target->height / aa_height - 1;
 }
 
+static bool stereo_shadow_map_draw(PGRAPHState *pg, bool sampled_scene)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    SurfaceBinding *target = r->color_binding;
+    if (!r->stereo.shadow_map_depth || !target || target->stereo_scene ||
+        sampled_scene) {
+        return false;
+    }
+
+    NV2AState *d = container_of(pg, NV2AState, pgraph);
+    int width = 0, height = 0;
+    d->vga.get_resolution(&d->vga, &width, &height);
+    if (d->vga.cr[NV_PRMCIO_INTERLACE_MODE] !=
+        NV_PRMCIO_INTERLACE_MODE_DISABLED) {
+        height *= 2;
+    }
+    unsigned scene_width = MAX(width, 0), scene_height = MAX(height, 0);
+    pgraph_apply_anti_aliasing_factor(pg, &scene_width, &scene_height);
+    if (!scene_width || !scene_height || target->width >= scene_width ||
+        target->height >= scene_height) {
+        return false;
+    }
+
+    /* Preserve the light-space classification through filtering passes,
+     * even when their shaders leave depth testing/writing enabled. */
+    for (int i = 0; i < NV2A_MAX_TEXTURES; i++) {
+        TextureBinding *tex = r->texture_bindings[i];
+        if (tex && tex->key.stereo && tex->stereo_shadow_map) {
+            return true;
+        }
+    }
+
+    const ShaderState *state = &r->shader_binding->state;
+    if (state->psh.shader_stage_program) {
+        return false;
+    }
+    const VshState *vsh = &state->vsh;
+    int projection = vsh->is_fixed_function ? NV_IGRAPH_XF_XFCTX_CMAT0 + 3 :
+        pgraph_glsl_get_projection_constant(
+            (const uint32_t *)vsh->programmable.program_data,
+            vsh->programmable.program_length);
+    if (projection < 0) {
+        return false;
+    }
+    float row[4];
+    memcpy(row, pg->vsh_constants[projection], sizeof(row));
+    /* An untextured orthographic offscreen view is a silhouette candidate.
+     * Perspective camera views and copies of stereo scenes are excluded. */
+    return row[0] == 0.0f && row[1] == 0.0f && row[2] == 0.0f &&
+           isfinite(row[3]) && row[3] > 0.0f;
+}
+
 static void update_stereo_uniforms(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
@@ -682,12 +734,18 @@ static void update_stereo_uniforms(PGRAPHState *pg)
         draw[3] = draw[3] || (tex && tex->key.stereo && tex->stereo_scene);
     }
     SurfaceBinding *target = r->color_binding;
-    if (target && depth && write) {
+    bool shadow_map = stereo_shadow_map_draw(pg, draw[3]);
+    if (shadow_map) {
+        params[0] = 0.0f;
+        target->stereo_shadow_map = true;
+    }
+    if (target && depth && write && !shadow_map) {
         r->stereo_scene_width = target->width;
         r->stereo_scene_height = target->height;
     }
-    if (target && ((depth && write) || draw[3])) {
+    if (target && !shadow_map && ((depth && write) || draw[3])) {
         target->stereo_scene = true;
+        target->stereo_shadow_map = false;
     }
     /* Light-space masks must remain independent of the camera's eye shift.
      * Restrict the heuristic to smaller targets with no scene provenance. */

@@ -137,6 +137,7 @@ typedef struct StorageBuffer {
 typedef struct SurfaceBinding {
     unsigned int stereo_eyes;
     bool stereo_scene;
+    bool stereo_shadow_map;
     QTAILQ_ENTRY(SurfaceBinding) entry;
     MemAccessCallback *access_cb;
 
@@ -246,6 +247,7 @@ typedef struct TextureKey {
 typedef struct TextureBinding {
     unsigned stereo_eyes;
     bool stereo_scene;
+    bool stereo_shadow_map;
     LruNode node;
     TextureKey key;
     VkImage image;

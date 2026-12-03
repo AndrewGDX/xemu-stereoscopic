@@ -1513,6 +1513,7 @@ static void migrate_surface_image(SurfaceBinding *dst, SurfaceBinding *src)
 {
     dst->stereo_eyes = src->stereo_eyes;
     dst->stereo_scene = src->stereo_scene;
+    dst->stereo_shadow_map = src->stereo_shadow_map;
     dst->image = src->image;
     dst->image_view = src->image_view;
     dst->allocation = src->allocation;

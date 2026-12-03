@@ -256,6 +256,9 @@ display:
     mono_auxiliary_targets:
       type: bool
       default: true
+    shadow_map_depth:
+      type: bool
+      default: true
     normalize_projection_depth:
       type: bool
       default: false

@@ -1580,6 +1580,7 @@ static void copy_surface_to_texture(PGRAPHState *pg, SurfaceBinding *surface,
     pgraph_vk_end_nondraw_commands(pg, cmd);
 
     texture->stereo_scene |= surface->stereo_scene;
+    texture->stereo_shadow_map |= surface->stereo_shadow_map;
     texture->draw_time = MAX(texture->draw_time, surface->draw_time);
 }
 
@@ -1587,6 +1588,7 @@ static void copy_surfaces_to_texture(PGRAPHState *pg, SurfaceBinding **surfaces,
                                      TextureBinding *texture)
 {
     texture->stereo_scene = false;
+    texture->stereo_shadow_map = false;
     texture->draw_time = 0;
     for (unsigned face = 0; face < (texture->key.state.cubemap ? 6 : 1); face++) {
         copy_surface_to_texture(pg, surfaces[face], texture, face);

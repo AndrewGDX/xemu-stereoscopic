@@ -6,7 +6,8 @@ void pgraph_vk_stereo_update(PGRAPHState *pg)
     PGRAPHVkState *r = pg->vk_renderer_state;
     XemuStereoSettings next = xemu_stereo_get();
     bool enabled = r->supports_stereo && xemu_stereo_available() && next.mode;
-    if (enabled != r->stereo_enabled) {
+    if (enabled != r->stereo_enabled ||
+        (enabled && next.shadow_map_depth != r->stereo.shadow_map_depth)) {
         NV2AState *d = container_of(pg, NV2AState, pgraph);
         pgraph_vk_finish(pg, VK_FINISH_REASON_FLUSH);
         /* Downloads use the left image. New surfaces upload that image to both

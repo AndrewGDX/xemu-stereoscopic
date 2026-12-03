@@ -200,6 +200,12 @@ static void draw_settings()
                               "depth writes in light space. Fixes projected "
                               "shadows; disable if an offscreen view loses depth.");
         }
+        changed |= ImGui::Checkbox("Correct Shadow Map Depth",
+                                   &config.shadow_map_depth);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Keep light-space shadow maps independent of the "
+                              "viewing eye, including depth-tested maps.");
+        }
         changed |= ImGui::Checkbox("Normalize Projection Depth",
                                    &config.normalize_projection_depth);
         if (ImGui::IsItemHovered()) {

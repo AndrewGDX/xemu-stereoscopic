@@ -25,6 +25,7 @@ static void test_settings(void)
     g_config.display.stereoscopy.projected_texture_depth = true;
     g_config.display.stereoscopy.normalize_projection_depth = true;
     g_config.display.stereoscopy.mono_auxiliary_targets = true;
+    g_config.display.stereoscopy.shadow_map_depth = true;
     xemu_stereo_publish();
     XemuStereoSettings s = xemu_stereo_get();
     g_assert_cmpfloat_with_epsilon(s.separation, 0.02, 1e-6);
@@ -36,6 +37,7 @@ static void test_settings(void)
     g_assert_true(s.projected_texture_depth);
     g_assert_true(s.normalize_projection_depth);
     g_assert_true(s.mono_auxiliary_targets);
+    g_assert_true(s.shadow_map_depth);
     xemu_stereo_set_available(true, NULL);
     g_assert_true(xemu_stereo_enabled());
     g_config.display.stereoscopy.mode = CONFIG_DISPLAY_STEREOSCOPY_MODE_OFF;
@@ -43,12 +45,14 @@ static void test_settings(void)
     g_config.display.stereoscopy.projected_texture_depth = false;
     g_config.display.stereoscopy.normalize_projection_depth = false;
     g_config.display.stereoscopy.mono_auxiliary_targets = false;
+    g_config.display.stereoscopy.shadow_map_depth = false;
     xemu_stereo_publish();
     g_assert_false(xemu_stereo_enabled());
     g_assert_false(xemu_stereo_get().mono_reflections);
     g_assert_false(xemu_stereo_get().projected_texture_depth);
     g_assert_false(xemu_stereo_get().normalize_projection_depth);
     g_assert_false(xemu_stereo_get().mono_auxiliary_targets);
+    g_assert_false(xemu_stereo_get().shadow_map_depth);
     g_assert_cmpuint(xemu_stereo_get().generation, >, s.generation);
 }
 

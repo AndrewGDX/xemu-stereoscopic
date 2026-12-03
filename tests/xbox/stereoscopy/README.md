@@ -94,6 +94,52 @@ light-space mask. Include transformed quads, a smaller depth-tested camera
 view, a same-sized target and a stereo-scene downsample as negative controls.
 This is a suggested parity fixture; no hardware execution is claimed.
 
+## Depth-tested projected shadows
+
+`Correct Shadow Map Depth` is enabled by default in Video & Stereo
+(`display.stereoscopy.shadow_map_depth = true`). Mortal Kombat: Deadly
+Alliance renders orthographic silhouettes and their blur passes with depth
+testing and writes enabled. Those passes previously acquired camera disparity
+and were tagged as stereo scenes. Projecting their textures onto the floor
+then gave the shadows incorrect depth; screen-space UV correction cannot
+repair light-space projection.
+
+The option recognizes untextured orthographic targets smaller than the
+current guest video mode in both dimensions. It keeps their eye displacement
+at zero and propagates that classification through render-target texture
+copies and filtering into other smaller targets, including depth-tested
+passes. The receiving floor geometry retains its normal stereo projection.
+Perspective views, full-sized targets and copies of stereo scenes are
+excluded. The reference size accounts for interlacing and guest antialiasing,
+independently of the host resolution scale. Toggling the option flushes surface
+provenance so it also applies to already-cached maps.
+
+This is a compatibility heuristic without title IDs, shader hashes, fixed
+map sizes or game-specific constants. The guest does not distinguish a
+shadow silhouette from every other untextured orthographic offscreen view;
+disable it if another game intentionally needs stereo in such a view.
+Perspective shadow maps and unrecognized projection shaders are outside
+this heuristic. `Correct Projected Texture Depth` and `Mono Auxiliary Render
+Targets` retain their separate behavior.
+
+For regression, load Deadly Alliance's `vm-20261203161557` on cloned disks,
+disable async pipeline compilation and vignette X/Y, advance 30 frames and
+compare both eyes with the option off/on. Shadows must stay attached to the
+floor and the fighters' feet. Repeat at zero separation, different convergence
+values, dominant/swapped eyes, UI Detection Off/Safe/Unsafe, fractional and
+integer scales, and after live toggles/state loads. At zero separation the
+option must not change the image.
+
+For hardware parity, extend the nxdk/pbkit XBE below with an untextured
+orthographic silhouette rendered into a smaller color target with depth
+testing and writes enabled. Blur it through two smaller targets with depth
+comparison ALWAYS and writes enabled, then project onto a sloping floor.
+Stereo Off must match original Xbox hardware. In stereo the silhouette and
+blur images must be identical between eyes while the floor and projected
+shadow acquire matching disparity. Include a smaller perspective camera
+view, a full-sized orthographic view, and a scene downsample as negative
+controls. This is a suggested hardware fixture; no hardware run is claimed.
+
 ## Scaled projection depth
 
 `Normalize Projection Depth` is disabled by default in Video & Stereo. Enable
