@@ -12,7 +12,7 @@ static XemuStereoSettings settings;
 static bool available;
 static bool capture_input;
 /* Reasons are static strings so readers never retain a freed message. */
-static const char *unavailable_reason = "Requires Intel macOS and Vulkan";
+static const char *unavailable_reason = "Requires a compatible Vulkan GPU";
 
 static float finite_clamp(double value, float lo, float hi)
 {

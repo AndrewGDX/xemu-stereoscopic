@@ -5,6 +5,7 @@
 #include "viewport-manager.hh"
 #include "ui/xemu-input.h"
 #include "ui/xemu-stereo.h"
+#include <algorithm>
 #include <cmath>
 #include <type_traits>
 

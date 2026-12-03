@@ -835,9 +835,9 @@ static bool create_logical_device(PGRAPHState *pg, Error **errp)
         // some other strict features. Relaxing these requirements here enables
         // Vulkan to initialize on Apple Silicon.
         F(imageCubeArray, false),
+        F(multiViewport, false),
 #ifdef __APPLE__
 // TODO: MoltenVK Fix: change this when there's a better solution for MoltenVK.
-        F(multiViewport, false),
         F(depthClamp, true),
         F(fillModeNonSolid, false),
         F(geometryShader, false),
@@ -937,20 +937,19 @@ static bool create_logical_device(PGRAPHState *pg, Error **errp)
         vkGetPhysicalDeviceFeatures2(r->physical_device, &features2);
         features12.timelineSemaphore = query.timelineSemaphore;
         r->timeline_semaphore_enabled = query.timelineSemaphore;
-#if defined(__APPLE__) && defined(__x86_64__)
         r->supports_stereo =
             query.shaderOutputViewportIndex &&
             r->enabled_physical_device_features.multiViewport &&
             r->device_props.limits.maxViewports >= 2 &&
             r->device_props.limits.maxPushConstantsSize >= 256;
         features12.shaderOutputViewportIndex = r->supports_stereo;
-#endif
         features12.pNext = next_struct;
         next_struct = &features12;
     }
     xemu_stereo_set_available(
         r->supports_stereo,
-        "Stereo requires Intel macOS, Vulkan 1.2 and vertex viewport output");
+        "Stereo requires Vulkan 1.2, vertex viewport output, two viewports "
+        "and 256-byte push constants");
     r->stereo = xemu_stereo_get();
     r->stereo_enabled = r->supports_stereo && r->stereo.mode;
 

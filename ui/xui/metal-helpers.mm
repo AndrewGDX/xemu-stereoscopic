@@ -1358,9 +1358,9 @@ bool MetalRenderFramebufferToRgb(uintptr_t tex, bool flip, int width,
                                     height:height
                                  mipmapped:NO];
     td.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-    // Stereo is enabled only on Intel macOS. Its textures need managed
-    // storage and an explicit GPU-to-CPU synchronization on AMD GPUs.
-    bool stereo_readback = xemu_stereo_enabled();
+    // Discrete GPUs need managed storage and explicit GPU-to-CPU
+    // synchronization. Apple Silicon uses shared storage.
+    bool stereo_readback = xemu_stereo_enabled() && ![g_dev hasUnifiedMemory];
     td.storageMode = stereo_readback ? MTLStorageModeManaged : MTLStorageModeShared;
     id<MTLTexture> target = [g_dev newTextureWithDescriptor:td];
     if (!target) {

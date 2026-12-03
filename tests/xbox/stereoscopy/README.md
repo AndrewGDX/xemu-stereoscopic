@@ -1,8 +1,11 @@
 # Vulkan stereoscopy
 
-Stereo is supported on Intel macOS with Vulkan 1.2, two viewports and vertex
-viewport-index output. Half SBS is the prototype default. Other backends and
-platforms remain mono. Open the overlay with Ctrl+Shift+F1 (Fn may be necessary
+Stereo is enabled on macOS (Intel and Apple Silicon), Windows and Linux when
+the Vulkan GPU supports Vulkan 1.2, multiViewport, vertex viewport-index output,
+at least two viewports and at least 256 bytes of push constants. Half SBS is
+the prototype default. Other rendering backends and unsupported GPUs remain
+mono. Windows, Linux and Apple Silicon stereo rendering still need runtime
+validation; the capability checks alone do not establish driver compatibility. Open the overlay with Ctrl+Shift+F1 (Fn may be necessary
 on a Mac keyboard) or the first player's mapped L1+L2+L3 chord.
 
 The two instances use separate viewports and scissor rectangles in a wide
