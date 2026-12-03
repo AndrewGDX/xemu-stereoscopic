@@ -253,6 +253,9 @@ display:
     projected_texture_depth:
       type: bool
       default: true
+    mono_auxiliary_targets:
+      type: bool
+      default: true
     normalize_projection_depth:
       type: bool
       default: false

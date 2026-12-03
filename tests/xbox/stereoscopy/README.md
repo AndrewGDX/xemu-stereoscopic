@@ -46,6 +46,54 @@ source texel, with matching screen-space gradients. It only affects stereo
 render-target textures on perspective geometry. This is a generic compatibility heuristic, with no title checks;
 disable it if another game intentionally uses a similar projection.
 
+## Bloom copies and auxiliary shadow targets
+
+Full-screen copies of a stereo scene preserve the source image's disparity,
+including when pretransformed vertices retain a constant W other than 1.
+Halo 2 uses W = 16384 for its bloom rectangles. Shifting these rectangles
+again displaced the glow and exposed a strip at the image edge. Recognition
+requires a direct position passthrough shader, a constant positive W and Z,
+and immediate vertices covering the target in guest screen coordinates.
+Oversized rectangles clipped to smaller destinations are included.
+Transformed geometry is excluded. This correction is automatic and does not
+depend on Normalize Projection Depth or UI Detection.
+
+`Mono Auxiliary Render Targets` is enabled by default in Video & Stereo
+(`display.stereoscopy.mono_auxiliary_targets = true`). It suppresses camera
+displacement for smaller targets with both depth testing and depth writes
+disabled, provided the target neither contains nor samples a stereo scene.
+This keeps light-space shadow masks and their blur passes independent of
+the viewing eye. The receiving scene geometry still renders in stereo.
+The reference dimensions come from the latest depth-tested, depth-writing
+scene draw and are reset on surface flush, including state loads.
+
+This is a generic compatibility heuristic, without title IDs, shader hashes,
+fixed target sizes or game-specific constants. The guest does not identify
+the purpose of an offscreen draw, so it cannot be guaranteed for every game.
+Disable the checkbox if a game intentionally renders a smaller camera view
+without depth testing. Same-sized targets, depth-tested targets and copies
+of existing stereo scenes retain their usual stereo behavior.
+
+For regression, load Halo 2's `vm-20261203145637` (sun/glow) and
+`vm-20261203161557` (projected shadows) on cloned disks. Disable async pipeline
+compilation and vignette X/Y, advance the same 30 frames for each comparison,
+and capture both eyes. Bloom must remain aligned with its source eye; the
+shadow under the fallen character must stay on the floor without the bright
+edge strip. Toggle Mono Auxiliary Render Targets to reproduce the shadow
+error. Repeat with zero separation, dominant/swapped eyes, UI Detection Off
+and Safe, Normalize Projection Depth off/on, and fractional/integer scales.
+Zero separation must match the old build and produce identical eyes.
+
+For a hardware fixture, extend the nxdk/pbkit XBE below to render a silhouette
+into a smaller color target with depth testing/writes disabled, blur it, and
+project it onto a sloping floor. Separately copy and blur the scene with
+passthrough rectangles at W = 1 and W = 16384, using identical screen XYZ.
+Compare stereo Off against original Xbox hardware. In stereo, both W variants
+must preserve the source disparity and both eyes must project the same
+light-space mask. Include transformed quads, a smaller depth-tested camera
+view, a same-sized target and a stereo-scene downsample as negative controls.
+This is a suggested parity fixture; no hardware execution is claimed.
+
 ## Scaled projection depth
 
 `Normalize Projection Depth` is disabled by default in Video & Stereo. Enable

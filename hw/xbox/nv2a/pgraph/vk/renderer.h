@@ -646,6 +646,7 @@ typedef struct PGRAPHVkState {
     bool supports_stereo;
     bool stereo_enabled;
     XemuStereoSettings stereo;
+    unsigned stereo_scene_width, stereo_scene_height;
     uint32_t vk_api_version;
     VkInstance instance;
     VkDebugUtilsMessengerEXT debug_messenger;

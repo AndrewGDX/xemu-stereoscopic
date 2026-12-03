@@ -24,6 +24,7 @@ static void test_settings(void)
     g_config.display.stereoscopy.mono_reflections = true;
     g_config.display.stereoscopy.projected_texture_depth = true;
     g_config.display.stereoscopy.normalize_projection_depth = true;
+    g_config.display.stereoscopy.mono_auxiliary_targets = true;
     xemu_stereo_publish();
     XemuStereoSettings s = xemu_stereo_get();
     g_assert_cmpfloat_with_epsilon(s.separation, 0.02, 1e-6);
@@ -34,17 +35,20 @@ static void test_settings(void)
     g_assert_true(s.mono_reflections);
     g_assert_true(s.projected_texture_depth);
     g_assert_true(s.normalize_projection_depth);
+    g_assert_true(s.mono_auxiliary_targets);
     xemu_stereo_set_available(true, NULL);
     g_assert_true(xemu_stereo_enabled());
     g_config.display.stereoscopy.mode = CONFIG_DISPLAY_STEREOSCOPY_MODE_OFF;
     g_config.display.stereoscopy.mono_reflections = false;
     g_config.display.stereoscopy.projected_texture_depth = false;
     g_config.display.stereoscopy.normalize_projection_depth = false;
+    g_config.display.stereoscopy.mono_auxiliary_targets = false;
     xemu_stereo_publish();
     g_assert_false(xemu_stereo_enabled());
     g_assert_false(xemu_stereo_get().mono_reflections);
     g_assert_false(xemu_stereo_get().projected_texture_depth);
     g_assert_false(xemu_stereo_get().normalize_projection_depth);
+    g_assert_false(xemu_stereo_get().mono_auxiliary_targets);
     g_assert_cmpuint(xemu_stereo_get().generation, >, s.generation);
 }
 
@@ -141,6 +145,40 @@ static void test_projection_depth(void)
     g_assert_cmpint(pgraph_glsl_get_projection_constant(program[0], 0), ==, -1);
 }
 
+static void test_position_passthrough(void)
+{
+    /* MOV oPos, v0; MOV oT0, v1. */
+    uint32_t program[][4] = {
+        { 0, 0x0020001b, 0x0836106c, 0x2070f800 },
+        { 0, 0x0020021b, 0x0836106c, 0x2070f849 },
+    };
+    g_assert_true(pgraph_glsl_vsh_position_passthrough(program[0], 2));
+    g_assert_false(pgraph_glsl_vsh_position_passthrough(program[0], 0));
+
+    /* A different input, negation, swizzle or partial position is not enough
+     * to infer the output rectangle from the original vertex positions. */
+    program[0][1] ^= 1 << 9;
+    g_assert_false(pgraph_glsl_vsh_position_passthrough(program[0], 2));
+    program[0][1] ^= (1 << 9) | (1 << 8);
+    g_assert_false(pgraph_glsl_vsh_position_passthrough(program[0], 2));
+    program[0][1] ^= (1 << 8) | 1;
+    g_assert_false(pgraph_glsl_vsh_position_passthrough(program[0], 2));
+    program[0][1] ^= 1;
+    program[0][3] ^= 1 << 12;
+    g_assert_false(pgraph_glsl_vsh_position_passthrough(program[0], 2));
+    program[0][3] ^= 1 << 12;
+
+    /* A later output write or R12 temporary write invalidates the match. */
+    program[1][3] = 0x20701801;
+    g_assert_false(pgraph_glsl_vsh_position_passthrough(program[0], 2));
+    program[1][3] = 0x21c00001;
+    g_assert_false(pgraph_glsl_vsh_position_passthrough(program[0], 2));
+
+    /* Instructions beyond FINAL do not execute. */
+    program[0][3] |= 1;
+    g_assert_true(pgraph_glsl_vsh_position_passthrough(program[0], 2));
+}
+
 static gint published;
 
 static gpointer read_snapshots(gpointer data)
@@ -176,6 +214,7 @@ int main(int argc, char **argv)
     g_test_add_func("/stereoscopy/settings", test_settings);
     g_test_add_func("/stereoscopy/downsampling", test_downsampling_settings);
     g_test_add_func("/stereoscopy/projection-depth", test_projection_depth);
+    g_test_add_func("/stereoscopy/position-passthrough", test_position_passthrough);
     g_test_add_func("/stereoscopy/invalid-settings", test_invalid_settings);
     g_test_add_func("/stereoscopy/coherent-snapshots", test_coherent_snapshots);
     return g_test_run();

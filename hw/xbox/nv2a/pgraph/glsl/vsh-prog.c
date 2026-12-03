@@ -731,6 +731,41 @@ static const char* vsh_header =
     "  return t;\n"
     "}\n";
 
+bool pgraph_glsl_vsh_position_passthrough(const uint32_t *tokens,
+                                         unsigned int length)
+{
+    bool passthrough = false;
+    for (unsigned i = 0; i < length; i++) {
+        const uint32_t *token = tokens + i * VSH_TOKEN_SIZE;
+        VshMAC mac = vsh_get_field(token, FLD_MAC);
+        VshILU ilu = vsh_get_field(token, FLD_ILU);
+        bool output_pos = vsh_get_field(token, FLD_OUT_ORB) == OUTPUT_O &&
+                          (vsh_get_field(token, FLD_OUT_ADDRESS) & 0xf) ==
+                              OUTPUT_REG_POS &&
+                          vsh_get_field(token, FLD_OUT_O_MASK);
+        bool temp_pos = vsh_get_field(token, FLD_OUT_R) == 12 &&
+                        ((mac != MAC_NOP &&
+                          vsh_get_field(token, FLD_OUT_MAC_MASK)) ||
+                         (mac == MAC_NOP && ilu != ILU_NOP &&
+                          vsh_get_field(token, FLD_OUT_ILU_MASK)));
+        if (output_pos || temp_pos) {
+            passthrough = output_pos && !temp_pos && mac == MAC_MOV &&
+                          vsh_get_field(token, FLD_OUT_MUX) == OMUX_MAC &&
+                          vsh_get_field(token, FLD_OUT_O_MASK) == 0xf &&
+                          vsh_get_field(token, FLD_A_MUX) == PARAM_V &&
+                          vsh_get_field(token, FLD_V) == 0 &&
+                          !vsh_get_field(token, FLD_A_NEG);
+            for (unsigned j = 0; j < 4; j++) {
+                passthrough &= vsh_get_field(token, FLD_A_SWZ_X + j) == j;
+            }
+        }
+        if (vsh_get_field(token, FLD_FINAL)) {
+            break;
+        }
+    }
+    return passthrough;
+}
+
 int pgraph_glsl_get_projection_constant(const uint32_t *tokens,
                                        unsigned int length)
 {

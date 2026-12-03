@@ -72,17 +72,23 @@ static void check_config_roundtrip()
     g_assert_cmpint(g_config.display.quality.downsampling, ==,
                     CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_OFF);
     g_assert_false(g_config.display.stereoscopy.normalize_projection_depth);
+    g_assert_true(g_config.display.stereoscopy.mono_auxiliary_targets);
+    g_config.display.stereoscopy.mono_auxiliary_targets = false;
     g_config.display.stereoscopy.normalize_projection_depth = true;
     config_tree.update_from_struct(&g_config);
     std::string projection_saved = config_tree.generate_delta_toml();
     g_assert_true(projection_saved.find("normalize_projection_depth = true") !=
                   std::string::npos);
+    g_assert_true(projection_saved.find("mono_auxiliary_targets = false") !=
+                  std::string::npos);
     config_tree.update_from_table(toml::parse(
-        "[display.stereoscopy]\nnormalize_projection_depth = false\n"));
+        "[display.stereoscopy]\nnormalize_projection_depth = false\n"
+        "mono_auxiliary_targets = true\n"));
     config_tree.update_from_table(toml::parse(projection_saved));
     config_tree.free_allocations(&g_config);
     config_tree.store_to_struct(&g_config);
     g_assert_true(g_config.display.stereoscopy.normalize_projection_depth);
+    g_assert_false(g_config.display.stereoscopy.mono_auxiliary_targets);
     const char *methods[] = { "off", "box", "nearest", "bilinear" };
     for (int method = 0; method < 4; method++) {
         g_config.display.quality.downsampling = method;

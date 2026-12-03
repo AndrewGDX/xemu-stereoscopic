@@ -36,6 +36,8 @@ void xemu_stereo_publish(void)
         g_config.display.stereoscopy.projected_texture_depth;
     settings.normalize_projection_depth =
         g_config.display.stereoscopy.normalize_projection_depth;
+    settings.mono_auxiliary_targets =
+        g_config.display.stereoscopy.mono_auxiliary_targets;
     settings.ui_detection = g_config.display.stereoscopy.ui_detection;
     settings.separation =
         finite_clamp(g_config.display.stereoscopy.separation, 0, 100) / 1000;

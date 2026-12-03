@@ -26,6 +26,8 @@
 
 int pgraph_glsl_get_projection_constant(const uint32_t *tokens,
                                        unsigned int length);
+bool pgraph_glsl_vsh_position_passthrough(const uint32_t *tokens,
+                                         unsigned int length);
 
 void pgraph_glsl_gen_vsh_prog(uint16_t version, const uint32_t *tokens,
                               unsigned int length, MString *header,

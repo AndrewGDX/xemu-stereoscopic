@@ -21,6 +21,7 @@
 #include "qemu/fast-hash.h"
 #include "qemu/mstring.h"
 #include "renderer.h"
+#include "hw/xbox/nv2a/pgraph/glsl/vsh-prog.h"
 #include <math.h>
 #include <float.h>
 #include "hw/xbox/nv2a/nsprof.h"
@@ -611,18 +612,25 @@ static void apply_uniform_updates(ShaderUniformLayout *layout,
 
 static bool stereo_fullscreen_draw(PGRAPHState *pg)
 {
-    /* Only classify small, explicitly screen-space immediate rectangles.
-     * Unrecognized programmable transforms remain on the primary UI layer. */
+    /* Only classify immediate rectangles with a known position passthrough.
+     * Screen-space copies may retain any positive homogeneous W. */
     VertexAttribute *position = &pg->vertex_attributes[0];
     unsigned count = pg->inline_buffer_length;
-    if (count < 3 || count > 6 || !position->inline_buffer) {
+    const VshState *vsh = &pg->vk_renderer_state->shader_binding->state.vsh;
+    if (count < 3 || count > 6 || !position->inline_buffer ||
+        vsh->is_fixed_function ||
+        !pgraph_glsl_vsh_position_passthrough(
+            (const uint32_t *)vsh->programmable.program_data,
+            vsh->programmable.program_length)) {
         return false;
     }
     float min_x = FLT_MAX, min_y = FLT_MAX, max_x = -FLT_MAX, max_y = -FLT_MAX;
     for (unsigned i = 0; i < count; i++) {
         const float *v = position->inline_buffer + 4 * i;
-        if (!isfinite(v[0]) || !isfinite(v[1]) ||
-            fabsf(v[3] - 1.0f) > 0.00001f) {
+        if (!isfinite(v[0]) || !isfinite(v[1]) || !isfinite(v[2]) ||
+            !isfinite(v[3]) || v[3] <= 0.0f ||
+            v[2] != position->inline_buffer[2] ||
+            v[3] != position->inline_buffer[3]) {
             return false;
         }
         min_x = MIN(min_x, v[0]);
@@ -631,9 +639,16 @@ static bool stereo_fullscreen_draw(PGRAPHState *pg)
         max_y = MAX(max_y, v[1]);
     }
     SurfaceBinding *target = pg->vk_renderer_state->color_binding;
-    return target && min_x >= -1 && min_x <= 1 && min_y >= -1 && min_y <= 1 &&
-           fabsf(max_x - target->width) <= 1 &&
-           fabsf(max_y - target->height) <= 1;
+    if (!target) {
+        return false;
+    }
+    unsigned aa_width = 1, aa_height = 1;
+    pgraph_apply_anti_aliasing_factor(pg, &aa_width, &aa_height);
+    /* Downsampling passes may use an oversized rectangle, clipped to the
+     * smaller destination rather than resized to its dimensions. */
+    return min_x <= 1 && min_y <= 1 &&
+           max_x >= (float)target->width / aa_width - 1 &&
+           max_y >= (float)target->height / aa_height - 1;
 }
 
 static void update_stereo_uniforms(PGRAPHState *pg)
@@ -666,8 +681,22 @@ static void update_stereo_uniforms(PGRAPHState *pg)
         TextureBinding *tex = r->texture_bindings[i];
         draw[3] = draw[3] || (tex && tex->key.stereo && tex->stereo_scene);
     }
-    if (r->color_binding && ((depth && write) || draw[3])) {
-        r->color_binding->stereo_scene = true;
+    SurfaceBinding *target = r->color_binding;
+    if (target && depth && write) {
+        r->stereo_scene_width = target->width;
+        r->stereo_scene_height = target->height;
+    }
+    if (target && ((depth && write) || draw[3])) {
+        target->stereo_scene = true;
+    }
+    /* Light-space masks must remain independent of the camera's eye shift.
+     * Restrict the heuristic to smaller targets with no scene provenance. */
+    if (r->stereo.mono_auxiliary_targets && target && !target->stereo_scene &&
+        !depth && !write && target->width <= r->stereo_scene_width &&
+        target->height <= r->stereo_scene_height &&
+        (target->width < r->stereo_scene_width ||
+         target->height < r->stereo_scene_height)) {
+        params[0] = 0.0f;
     }
 
     ShaderBinding *binding = r->shader_binding;

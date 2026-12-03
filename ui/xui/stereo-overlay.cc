@@ -193,6 +193,13 @@ static void draw_settings()
             ImGui::SetTooltip("Correct the depth of screen-space lighting "
                               "and reflections projected onto the scene.");
         }
+        changed |= ImGui::Checkbox("Mono Auxiliary Render Targets",
+                                   &config.mono_auxiliary_targets);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Keep smaller targets without depth testing or "
+                              "depth writes in light space. Fixes projected "
+                              "shadows; disable if an offscreen view loses depth.");
+        }
         changed |= ImGui::Checkbox("Normalize Projection Depth",
                                    &config.normalize_projection_depth);
         if (ImGui::IsItemHovered()) {

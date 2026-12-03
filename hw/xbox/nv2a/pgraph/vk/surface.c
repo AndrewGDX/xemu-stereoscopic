@@ -3007,6 +3007,7 @@ void pgraph_vk_surface_flush(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
     PGRAPHVkState *r = pg->vk_renderer_state;
+    r->stereo_scene_width = r->stereo_scene_height = 0;
 
     // Clear last surface shape to force recreation of buffers at next draw
     pg->surface_color.draw_dirty = false;
