@@ -3,6 +3,7 @@
 #include "qemu/osdep.h"
 #include <SDL3/SDL.h>
 #include <epoxy/gl.h>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -101,7 +102,7 @@ static void check(int scale, int eyes, int method, int pattern)
                         }
                     }
                 }
-                if (fabs(output[(y * w + x) * 4 + c] - expected) > 1.0) {
+                if (std::fabs(output[(y * w + x) * 4 + c] - expected) > 1.0) {
                     g_error("scale=%d eyes=%d method=%d pattern=%d (%d,%d,%d): "
                             "got %d expected %.2f",
                             scale, eyes, method, pattern, x, y, c,
