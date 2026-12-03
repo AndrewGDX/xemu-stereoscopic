@@ -43,6 +43,32 @@ source texel, with matching screen-space gradients. It only affects stereo
 render-target textures on perspective geometry. This is a generic compatibility heuristic, with no title checks;
 disable it if another game intentionally uses a similar projection.
 
+## Downsampling
+
+`Downsampling`, immediately below `Resolution Scale`, reduces the finished
+Vulkan game image to the current guest mode's 1x resolution. Choose `Box
+(SSAA)` to average all samples, `Nearest` to select the central source sample,
+or `Bilinear` to interpolate around the source center. Box is recommended for
+antialiasing; Nearest does not average samples. At 2x, Box averages 2x2 source
+pixels; at 3x and 4x it averages 3x3 and 4x4, respectively.
+
+The default is Off, which preserves scaled output. At 1x or below the option
+has no effect, and its selection is retained. The separate OpenGL renderer
+does not implement downsampling. The Vulkan path supports both Metal and
+OpenGL presentation, mono and both SBS modes. Stereo eyes are filtered
+independently. Game video overlays and stereo effects are reduced with the
+scene; emulator menus and the settings overlay are drawn afterward.
+
+The existing `Filter` is applied **after** downsampling. For example, 2x
+rendering of a 640x480 mode is reduced from 1280x960 to 640x480, then FSR (when
+selected) upscales that 640x480 image to the window. Nearest window filtering
+keeps a crisp native pixel grid. Active downsampling bypasses MetalFX and
+frame interpolation without changing their saved settings. Screenshots and
+save-state thumbnails consume the reduced game texture.
+
+The setting applies live and is saved on overlay close as
+`display.quality.downsampling = "off" | "box" | "nearest" | "bilinear"`.
+
 ## Automated checks
 
 ```sh
@@ -56,6 +82,28 @@ These cover settings normalization, invalid values, coherent cross-thread
 snapshots, paired overlay geometry for Half/Full SBS, input capture and saving
 only on close. The overlay test uses SDL's dummy driver and real ImGui draw
 data, without game assets or a GPU.
+
+Downsampling settings normalization and configuration round trips are covered
+by those tests. An optional GPU test exercises the production sampling kernel
+against independent CPU expectations for checkerboards, diagonals, solid eye
+regions and varying colors at 2x/3x/4x in mono and SBS:
+
+```sh
+ninja -C build tests/xbox/stereoscopy/test-downsampling
+XEMU_TEST_GPU=1 build/pyvenv/bin/meson test -C build --no-rebuild \
+  test-downsampling --print-errorlogs
+```
+
+This test translates only the shader interface to OpenGL 4.1 so it can run
+without game assets; it does not validate Vulkan resource synchronization.
+For integration, capture the same guest frame with Off and each downsampling
+method at 2x/3x/4x. Off must retain scaled dimensions; enabled methods must
+produce 1x dimensions per eye. Repeat at 1x and fractional scales, where all
+methods must match Off. Exercise live filter/scale/SBS changes, static frames,
+PVIDEO movies, screenshots, state loading, and MetalFX/interpolation restoration.
+For FSR, enlarge the window and verify it consumes the reduced texture on both
+presentation backends. Run the existing XBE fixture on hardware and xemu at
+1x/Off for hardware parity; downsampling itself is a presentation enhancement.
 
 Use the existing `scripts/bench-det.py` with a cloned Most Wanted state for
 rendering checks. Set `XEMU_TEST_CONFIG` to the source config. Use the same

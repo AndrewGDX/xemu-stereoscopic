@@ -388,6 +388,19 @@ typedef struct PushPresentEntry {
 
 typedef struct PGRAPHVkDisplayState {
     ShaderModuleInfo *display_frag;
+    struct {
+        ShaderModuleInfo *frag;
+        VkPipeline pipeline;
+        VkPipelineLayout layout;
+        VkDescriptorSet descriptor_set;
+        VkImage image;
+        VkImageView view;
+        VmaAllocation allocation;
+        VkFramebuffer framebuffer;
+        int width, height;
+        int filter;
+        bool initialized;
+    } downsample;
 
     // Cached uniform locations (resolved once after shader load)
     int uloc_display_size;

@@ -30,6 +30,11 @@ vk_sources += custom_target('stereo-display-frag.h',
   output: 'stereo-display-frag.h',
   command: [shaderinclude, '@INPUT@'], capture: true)
 
+vk_sources += custom_target('downsample-frag.h',
+  input: files('downsample.frag'),
+  output: 'downsample-frag.h',
+  command: [shaderinclude, '@INPUT@'], capture: true)
+
 # The pipeline prewarm's manifest schema (prewarm.c): the key headers' hash
 vk_sources += custom_target('nv2a-key-schema.h',
   input: files('keys.h', '../glsl/common.h', '../glsl/geom.h', '../glsl/psh.h',

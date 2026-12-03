@@ -7,6 +7,11 @@
 #include "ui/xemu-stereo.h"
 #include "ui/xemu-notifications.h"
 
+#include <cnode.h>
+#define DEFINE_CONFIG_TREE
+#include "xemu-config.h"
+#undef DEFINE_CONFIG_TREE
+
 struct config g_config;
 ControllerState *bound_controllers[4];
 ViewportManager g_viewport_mgr;
@@ -61,9 +66,34 @@ static void check_pair(ImDrawData *data)
     renders++;
 }
 
+static void check_config_roundtrip()
+{
+    config_tree.store_to_struct(&g_config);
+    g_assert_cmpint(g_config.display.quality.downsampling, ==,
+                    CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_OFF);
+    const char *methods[] = { "off", "box", "nearest", "bilinear" };
+    for (int method = 0; method < 4; method++) {
+        g_config.display.quality.downsampling = method;
+        config_tree.update_from_struct(&g_config);
+        std::string saved = config_tree.generate_delta_toml();
+        config_tree.update_from_table(toml::parse(
+            "[display.quality]\ndownsampling = 'off'\n"));
+        config_tree.update_from_table(toml::parse(saved));
+        config_tree.free_allocations(&g_config);
+        config_tree.store_to_struct(&g_config);
+        g_assert_cmpint(g_config.display.quality.downsampling, ==, method);
+        if (method) {
+            g_assert_true(saved.find(methods[method]) != std::string::npos);
+        }
+    }
+    config_tree.free_allocations(&g_config);
+    g_config = {};
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
+    check_config_roundtrip();
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     g_assert_true(SDL_Init(SDL_INIT_VIDEO));
     window = SDL_CreateWindow("stereo test", 1680, 945, SDL_WINDOW_HIDDEN);

@@ -161,6 +161,16 @@ static void draw_settings()
             nv2a_set_surface_scale_factor(scales[scale]);
             changed = true;
         }
+        changed |= combo("Downsampling", g_config.display.quality.downsampling,
+                         "Off\0Box (SSAA)\0Nearest\0Bilinear\0");
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Vulkan: reduce to native resolution before the "
+                              "window Filter. Inactive at 1x or below.\n"
+                              "Box averages all samples for antialiasing; "
+                              "Nearest does not average samples.\n"
+                              "Active downsampling bypasses MetalFX and "
+                              "frame interpolation.");
+        }
         changed |= combo("Aspect Ratio", g_config.display.ui.aspect_ratio,
                          "Native\0Auto\0004:3\00016:9\0");
         changed |= combo("Filter", g_config.display.filtering,

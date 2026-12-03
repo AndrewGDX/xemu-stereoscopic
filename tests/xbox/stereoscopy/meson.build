@@ -17,9 +17,18 @@ test_stereo_overlay = executable('test-stereo-overlay',
   [files('test-overlay.cc'),
    meson.project_source_root() / 'ui/xui/stereo-overlay.cc',
    meson.project_source_root() / 'ui/xemu-stereo.c', xemu_config],
-  dependencies: [qemuutil, imgui, implot, sdl, opengl],
+  dependencies: [qemuutil, imgui, implot, sdl, opengl, genconfig, tomlplusplus],
   include_directories: [include_directories('../../../ui/thirdparty/stb_image')],
   build_by_default: false)
 test('test-stereo-overlay', test_stereo_overlay,
      env: stereo_test_env, suite: ['xbox'])
 xbox_test_exes += test_stereo_overlay
+
+# Opt-in: needs a GPU and a desktop GL context, unlike the dummy overlay test.
+test_downsampling = executable('test-downsampling',
+  files('test-downsampling.cc'),
+  dependencies: [qemuutil, sdl, opengl], build_by_default: false)
+test('test-downsampling', test_downsampling,
+     args: [meson.project_source_root() / 'hw/xbox/nv2a/pgraph/vk/downsample.frag'],
+     env: stereo_test_env, suite: ['xbox'])
+xbox_test_exes += test_downsampling

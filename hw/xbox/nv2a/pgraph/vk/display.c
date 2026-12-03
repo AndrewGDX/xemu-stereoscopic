@@ -681,6 +681,7 @@ static void upload_pvideo_to_cmd(PGRAPHState *pg, PvideoState state,
 }
 
 #include "stereo-display-frag.h"
+#include "downsample-frag.h"
 
 static const char *display_frag_glsl =
     "#version 450\n"
@@ -723,14 +724,14 @@ static void create_descriptor_pool(PGRAPHState *pg)
 
     VkDescriptorPoolSize pool_sizes = {
         .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-        .descriptorCount = 2,
+        .descriptorCount = 4,
     };
 
     VkDescriptorPoolCreateInfo pool_info = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
         .poolSizeCount = 1,
         .pPoolSizes = &pool_sizes,
-        .maxSets = 1,
+        .maxSets = 2,
         .flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT,
     };
     VK_CHECK(vkCreateDescriptorPool(r->device, &pool_info, NULL,
@@ -781,16 +782,18 @@ static void create_descriptor_sets(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
 
-    VkDescriptorSetLayout layout = r->display.descriptor_set_layout;
-
+    VkDescriptorSetLayout layouts[] = { r->display.descriptor_set_layout,
+                                       r->display.descriptor_set_layout };
+    VkDescriptorSet sets[2];
     VkDescriptorSetAllocateInfo alloc_info = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
         .descriptorPool = r->display.descriptor_pool,
-        .descriptorSetCount = 1,
-        .pSetLayouts = &layout,
+        .descriptorSetCount = ARRAY_SIZE(layouts),
+        .pSetLayouts = layouts,
     };
-    VK_CHECK(vkAllocateDescriptorSets(r->device, &alloc_info,
-                                      &r->display.descriptor_set));
+    VK_CHECK(vkAllocateDescriptorSets(r->device, &alloc_info, sets));
+    r->display.descriptor_set = sets[0];
+    r->display.downsample.descriptor_set = sets[1];
 }
 
 static void create_render_pass(PGRAPHState *pg)
@@ -851,16 +854,25 @@ static void destroy_render_pass(PGRAPHState *pg)
     r->display.render_pass = VK_NULL_HANDLE;
 }
 
-static void create_display_pipeline(PGRAPHState *pg)
+static void create_display_pipeline(PGRAPHState *pg, bool downsample)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
 
-    r->display.display_frag = pgraph_vk_create_shader_module_from_glsl(
+    ShaderModuleInfo **frag = downsample ? &r->display.downsample.frag :
+                                         &r->display.display_frag;
+    VkPipelineLayout *layout = downsample ? &r->display.downsample.layout :
+                                          &r->display.pipeline_layout;
+    VkPipeline *pipeline = downsample ? &r->display.downsample.pipeline :
+                                      &r->display.pipeline;
+    *frag = pgraph_vk_create_shader_module_from_glsl(
         r, VK_SHADER_STAGE_FRAGMENT_BIT,
+        downsample ? downsample_frag_src :
         r->stereo_enabled ? stereo_display_frag_src : display_frag_glsl);
 
-    r->stereo_display_pipeline = r->stereo_enabled;
-    r->display.ulocs_resolved = false;
+    if (!downsample) {
+        r->stereo_display_pipeline = r->stereo_enabled;
+        r->display.ulocs_resolved = false;
+    }
 
     VkPipelineShaderStageCreateInfo shader_stages[] = {
         (VkPipelineShaderStageCreateInfo){
@@ -872,7 +884,7 @@ static void create_display_pipeline(PGRAPHState *pg)
         (VkPipelineShaderStageCreateInfo){
             .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
             .stage = VK_SHADER_STAGE_FRAGMENT_BIT,
-            .module = r->display.display_frag->module,
+            .module = (*frag)->module,
             .pName = "main",
         },
      };
@@ -942,7 +954,7 @@ static void create_display_pipeline(PGRAPHState *pg)
     VkPushConstantRange push_constant_range = {
         .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
         .offset = 0,
-        .size = r->display.display_frag->push_constants.total_size,
+        .size = (*frag)->push_constants.total_size,
     };
 
     VkPipelineLayoutCreateInfo pipeline_layout_info = {
@@ -953,7 +965,7 @@ static void create_display_pipeline(PGRAPHState *pg)
         .pPushConstantRanges = &push_constant_range,
     };
     VK_CHECK(vkCreatePipelineLayout(r->device, &pipeline_layout_info, NULL,
-                                    &r->display.pipeline_layout));
+                                    layout));
 
     VkGraphicsPipelineCreateInfo pipeline_info = {
         .sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
@@ -967,7 +979,7 @@ static void create_display_pipeline(PGRAPHState *pg)
         .pDepthStencilState = r->zeta_binding ? &depth_stencil : NULL,
         .pColorBlendState = &color_blending,
         .pDynamicState = &dynamic_state,
-        .layout = r->display.pipeline_layout,
+        .layout = *layout,
         .renderPass = r->display.render_pass,
         .subpass = 0,
         .basePipelineHandle = VK_NULL_HANDLE,
@@ -978,7 +990,7 @@ static void create_display_pipeline(PGRAPHState *pg)
                                             &feedback);
     VK_CHECK(vkCreateGraphicsPipelines(r->device, r->vk_pipeline_cache, 1,
                                        &pipeline_info, NULL,
-                                       &r->display.pipeline));
+                                       pipeline));
     pgraph_vk_pipeline_cache_note_created(r, pipeline_info.pNext,
                                           pipeline_info.stageCount, &feedback);
 }
@@ -1021,6 +1033,86 @@ static void destroy_frame_buffer(PGRAPHState *pg)
     r->display.framebuffer = NULL;
 }
 
+static void destroy_downsample_image(PGRAPHState *pg)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    PGRAPHVkDisplayState *d = &r->display;
+    if (!d->downsample.image) {
+        return;
+    }
+    pgraph_vk_drain_compositor_cbs(pg);
+    vkDestroyFramebuffer(r->device, d->downsample.framebuffer, NULL);
+    vkDestroyImageView(r->device, d->downsample.view, NULL);
+    vmaDestroyImage(r->allocator, d->downsample.image,
+                   d->downsample.allocation);
+    d->downsample.image = VK_NULL_HANDLE;
+}
+
+static void create_downsample_image(PGRAPHState *pg, int width, int height)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    PGRAPHVkDisplayState *d = &r->display;
+    VkImageCreateInfo image_info = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
+        .imageType = VK_IMAGE_TYPE_2D,
+        .extent = { width, height, 1 },
+        .mipLevels = 1,
+        .arrayLayers = 1,
+        .format = d->format,
+        .tiling = VK_IMAGE_TILING_OPTIMAL,
+        .usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+        .samples = VK_SAMPLE_COUNT_1_BIT,
+        .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+    };
+    VmaAllocationCreateInfo alloc_info = {
+        .usage = VMA_MEMORY_USAGE_AUTO_PREFER_DEVICE,
+    };
+    VK_CHECK(vmaCreateImage(r->allocator, &image_info, &alloc_info,
+                           &d->downsample.image, &d->downsample.allocation,
+                           NULL));
+    VkImageViewCreateInfo view_info = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
+        .image = d->downsample.image,
+        .viewType = VK_IMAGE_VIEW_TYPE_2D,
+        .format = d->format,
+        .subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
+        .subresourceRange.levelCount = 1,
+        .subresourceRange.layerCount = 1,
+    };
+    VK_CHECK(vkCreateImageView(r->device, &view_info, NULL, &d->downsample.view));
+    VkFramebufferCreateInfo framebuffer_info = {
+        .sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
+        .renderPass = d->render_pass,
+        .attachmentCount = 1,
+        .pAttachments = &d->downsample.view,
+        .width = width,
+        .height = height,
+        .layers = 1,
+    };
+    VK_CHECK(vkCreateFramebuffer(r->device, &framebuffer_info, NULL,
+                                 &d->downsample.framebuffer));
+    VkDescriptorImageInfo descriptor_image_info = {
+        .sampler = d->sampler,
+        .imageView = d->downsample.view,
+        .imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+    };
+    VkWriteDescriptorSet writes[2];
+    for (int i = 0; i < ARRAY_SIZE(writes); i++) {
+        writes[i] = (VkWriteDescriptorSet){
+            .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+            .dstSet = d->downsample.descriptor_set,
+            .dstBinding = i,
+            .descriptorCount = 1,
+            .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+            .pImageInfo = &descriptor_image_info,
+        };
+    }
+    vkUpdateDescriptorSets(r->device, ARRAY_SIZE(writes), writes, 0, NULL);
+    d->downsample.width = width;
+    d->downsample.height = height;
+    d->downsample.initialized = false;
+}
+
 static void destroy_current_display_image(PGRAPHState *pg)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
@@ -1033,6 +1125,7 @@ static void destroy_current_display_image(PGRAPHState *pg)
     /* Pending compositor command buffers render into it (resize). */
     pgraph_vk_drain_compositor_cbs(pg);
 
+    destroy_downsample_image(pg);
     destroy_frame_buffer(pg);
 
 #if HAVE_EXTERNAL_MEMORY
@@ -1749,7 +1842,9 @@ static void update_uniforms(PGRAPHState *pg, SurfaceBinding *surface)
 
     resolve_display_uniform_locations(disp);
 
-    uniform2f(l, disp->uloc_display_size, disp->width, disp->height);
+    int width = disp->downsample.image ? disp->downsample.width : disp->width;
+    int height = disp->downsample.image ? disp->downsample.height : disp->height;
+    uniform2f(l, disp->uloc_display_size, width, height);
     if (r->stereo_enabled) {
         uniform1i(l, uniform_index(l, "swap_eyes"), r->stereo.swap_eyes);
         float aspect;
@@ -1798,6 +1893,50 @@ static void update_uniforms(PGRAPHState *pg, SurfaceBinding *surface)
     }
 }
 
+static void render_downsample(PGRAPHState *pg, VkCommandBuffer cmd)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    PGRAPHVkDisplayState *d = &r->display;
+    pgraph_vk_transition_image_layout(
+        pg, cmd, d->downsample.image, d->format,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    pgraph_vk_transition_image_layout(
+        pg, cmd, d->image, d->format, VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+
+    /* These values are also used by downsample.frag. */
+    G_STATIC_ASSERT(CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_BOX == 1);
+    G_STATIC_ASSERT(CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_NEAREST == 2);
+    G_STATIC_ASSERT(CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_BILINEAR == 3);
+    ShaderUniformLayout *l = &d->downsample.frag->push_constants;
+    int32_t output_size[] = { d->width, d->height };
+    uniform1iv(l, uniform_index(l, "output_size"), 2, output_size);
+    uniform1i(l, uniform_index(l, "method"), d->downsample.filter);
+    uniform1i(l, uniform_index(l, "eyes"), r->stereo_enabled ? 2 : 1);
+    VkRenderPassBeginInfo pass_info = {
+        .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
+        .renderPass = d->render_pass,
+        .framebuffer = d->framebuffer,
+        .renderArea.extent = { d->width, d->height },
+    };
+    vkCmdBeginRenderPass(cmd, &pass_info, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                      d->downsample.pipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS,
+                            d->downsample.layout, 0, 1,
+                            &d->downsample.descriptor_set, 0, NULL);
+    VkViewport viewport = { .width = d->width, .height = d->height,
+                            .minDepth = 0, .maxDepth = 1 };
+    VkRect2D scissor = { .extent = { d->width, d->height } };
+    vkCmdSetViewport(cmd, 0, 1, &viewport);
+    vkCmdSetScissor(cmd, 0, 1, &scissor);
+    vkCmdPushConstants(cmd, d->downsample.layout, VK_SHADER_STAGE_FRAGMENT_BIT,
+                       0, l->total_size, l->allocation);
+    vkCmdDraw(cmd, 3, 1, 0, 0);
+    vkCmdEndRenderPass(cmd);
+}
+
 static void render_display(PGRAPHState *pg, SurfaceBinding *surface)
 {
     NV2AState *d = container_of(pg, NV2AState, pgraph);
@@ -1815,6 +1954,10 @@ static void render_display(PGRAPHState *pg, SurfaceBinding *surface)
 
     pgraph_vk_upload_surface_data(d, surface, !tcg_enabled());
 
+    bool downsample = disp->downsample.image != VK_NULL_HANDLE;
+    int width = downsample ? disp->downsample.width : disp->width;
+    int height = downsample ? disp->downsample.height : disp->height;
+    VkImage image = downsample ? disp->downsample.image : disp->image;
     disp->pvideo.state = get_pvideo_state(pg);
     update_uniforms(pg, surface);
 
@@ -1852,15 +1995,18 @@ static void render_display(PGRAPHState *pg, SurfaceBinding *surface)
                                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
                                       VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     pgraph_vk_transition_image_layout(
-        pg, cmd, disp->image, disp->format,
-        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        pg, cmd, image, disp->format,
+        downsample && disp->downsample.initialized ?
+            VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
+        VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
 
     VkRenderPassBeginInfo render_pass_begin_info = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
         .renderPass = disp->render_pass,
-        .framebuffer = disp->framebuffer,
-        .renderArea.extent.width = disp->width,
-        .renderArea.extent.height = disp->height,
+        .framebuffer = downsample ? disp->downsample.framebuffer :
+                                     disp->framebuffer,
+        .renderArea.extent.width = width,
+        .renderArea.extent.height = height,
     };
     vkCmdBeginRenderPass(cmd, &render_pass_begin_info,
                          VK_SUBPASS_CONTENTS_INLINE);
@@ -1872,16 +2018,16 @@ static void render_display(PGRAPHState *pg, SurfaceBinding *surface)
                             0, NULL);
 
     VkViewport viewport = {
-        .width = disp->width,
-        .height = disp->height,
+        .width = width,
+        .height = height,
         .minDepth = 0.0,
         .maxDepth = 1.0,
     };
     vkCmdSetViewport(cmd, 0, 1, &viewport);
 
     VkRect2D scissor = {
-        .extent.width = disp->width,
-        .extent.height = disp->height,
+        .extent.width = width,
+        .extent.height = height,
     };
     vkCmdSetScissor(cmd, 0, 1, &scissor);
 
@@ -1892,6 +2038,10 @@ static void render_display(PGRAPHState *pg, SurfaceBinding *surface)
     vkCmdDraw(cmd, 3, 1, 0, 0);
 
     vkCmdEndRenderPass(cmd);
+    if (downsample) {
+        render_downsample(pg, cmd);
+        disp->downsample.initialized = true;
+    }
 
     pgraph_vk_transition_image_layout(pg, cmd, surface->image,
                                       surface->host_fmt.vk_format,
@@ -2433,7 +2583,8 @@ void pgraph_vk_init_display(PGRAPHState *pg)
     create_descriptor_set_layout(pg);
     create_descriptor_sets(pg);
     create_render_pass(pg);
-    create_display_pipeline(pg);
+    create_display_pipeline(pg, false);
+    create_display_pipeline(pg, true);
     create_surface_sampler(pg);
 }
 
@@ -2470,6 +2621,9 @@ void pgraph_vk_finalize_display(PGRAPHState *pg)
 
     destroy_surface_sampler(pg);
     destroy_display_pipeline(pg);
+    vkDestroyPipeline(r->device, r->display.downsample.pipeline, NULL);
+    vkDestroyPipelineLayout(r->device, r->display.downsample.layout, NULL);
+    pgraph_vk_destroy_shader_module(r, r->display.downsample.frag);
     destroy_render_pass(pg);
     destroy_descriptor_set_layout(pg);
     destroy_descriptor_pool(pg);
@@ -2492,7 +2646,7 @@ void pgraph_vk_render_display(PGRAPHState *pg)
         pgraph_vk_finish(pg, VK_FINISH_REASON_FLUSH);
         pgraph_vk_drain_compositor_cbs(pg);
         destroy_display_pipeline(pg);
-        create_display_pipeline(pg);
+        create_display_pipeline(pg, false);
     }
 
     VGADisplayParams vga_display_params;
@@ -2506,6 +2660,46 @@ void pgraph_vk_render_display(PGRAPHState *pg)
     }
 
     PGRAPHVkDisplayState *disp = &r->display;
+    int filter = pg->surface_scale_factor > 1.0f ?
+                     r->stereo.downsampling :
+                     CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_OFF;
+    bool display_changed = filter != disp->downsample.filter;
+    disp->downsample.filter = filter;
+    unsigned int native_width = 0, native_height = 0;
+    d->vga.get_resolution(&d->vga, (int *)&native_width, (int *)&native_height);
+    if (d->vga.cr[NV_PRMCIO_INTERLACE_MODE] != NV_PRMCIO_INTERLACE_MODE_DISABLED) {
+        native_height *= 2;
+    }
+    unsigned int width = native_width, height = native_height;
+    pgraph_apply_scaling_factor(pg, &width, &height);
+    if (r->stereo_enabled) {
+        width *= 2;
+        native_width *= 2;
+    }
+    bool downsample = filter != CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_OFF;
+    unsigned int output_width = downsample ? native_width : width;
+    unsigned int output_height = downsample ? native_height : height;
+    if (!disp->image || disp->width != output_width ||
+        disp->height != output_height ||
+        downsample != (disp->downsample.image != VK_NULL_HANDLE) ||
+        (downsample && (disp->downsample.width != width ||
+                        disp->downsample.height != height))) {
+        display_changed = true;
+#if HAVE_IOSURFACE_SHARING
+        metalfx_drain_inflight();
+#endif
+        create_display_image(pg, output_width, output_height);
+        if (downsample && disp->image) {
+            create_downsample_image(pg, width, height);
+        }
+#if HAVE_IOSURFACE_SHARING
+        metalfx_temporal_reset();
+        metalfx_interpolation_reset();
+#endif
+    }
+    if (!disp->image) {
+        return;
+    }
     /*
      * Not under icount, and not when the displayed image can have changed
      * without a draw: draw_time only advances on NV2A draws, but a movie
@@ -2513,7 +2707,7 @@ void pgraph_vk_render_display(PGRAPHState *pg)
      * (upload_pending) or show them through the PVIDEO overlay.
      */
     bool pvideo_on = get_pvideo_state(pg).enabled;
-    if (!r->stereo_enabled && disp->image &&
+    if (!display_changed && !r->stereo_enabled && disp->image &&
         surface->draw_time == disp->draw_time && !icount_enabled() &&
         !pvideo_on && !surface->upload_pending) {
 #if HAVE_IOSURFACE_SHARING
@@ -2626,30 +2820,6 @@ void pgraph_vk_render_display(PGRAPHState *pg)
         return;
     }
 
-    unsigned int width = 0, height = 0;
-    d->vga.get_resolution(&d->vga, (int *)&width, (int *)&height);
-
-    /* Adjust viewport height for interlaced mode, used only in 1080i */
-    if (d->vga.cr[NV_PRMCIO_INTERLACE_MODE] != NV_PRMCIO_INTERLACE_MODE_DISABLED) {
-        height *= 2;
-    }
-
-    pgraph_apply_scaling_factor(pg, &width, &height);
-
-    if (r->stereo_enabled) {
-        width *= 2;
-    }
-
-    if (!disp->image || disp->width != width || disp->height != height) {
-        create_display_image(pg, width, height);
-#if HAVE_IOSURFACE_SHARING
-        metalfx_temporal_reset();
-#endif
-    }
-
-    if (!disp->image) {
-        return;
-    }
 
 #if HAVE_IOSURFACE_SHARING
     /*
@@ -2688,7 +2858,7 @@ void pgraph_vk_render_display(PGRAPHState *pg)
          * composited guest frame and the GPU does no extra work.
          */
         int mfx_mode = 0;
-        if (xemu_headless_mode() || r->stereo_enabled) {
+        if (xemu_headless_mode() || r->stereo_enabled || downsample) {
             mfx_mode = 0;
         } else if (g_config.display.metalfx_mode ==
                    CONFIG_DISPLAY_METALFX_MODE_SPATIAL) {
@@ -2822,7 +2992,7 @@ void pgraph_vk_render_display(PGRAPHState *pg)
          * real guest frame, not a synthesized midpoint.
          */
         int interp_mode = 0;
-        if (xemu_headless_mode() || r->stereo_enabled) {
+        if (xemu_headless_mode() || r->stereo_enabled || downsample) {
             interp_mode = 0;
         } else if (g_config.display.frame_interpolation ==
                    CONFIG_DISPLAY_FRAME_INTERPOLATION_2X) {

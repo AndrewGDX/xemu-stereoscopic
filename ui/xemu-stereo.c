@@ -23,6 +23,11 @@ void xemu_stereo_publish(void)
 {
     g_mutex_lock(&settings_lock);
     settings.generation++;
+    int downsampling = g_config.display.quality.downsampling;
+    settings.downsampling =
+        downsampling >= CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_OFF &&
+                downsampling <= CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_BILINEAR ?
+            downsampling : CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_OFF;
     settings.mode = g_config.display.stereoscopy.mode;
     settings.dominant_eye = g_config.display.stereoscopy.dominant_eye;
     settings.swap_eyes = g_config.display.stereoscopy.swap_eyes;

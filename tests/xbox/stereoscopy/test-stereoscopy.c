@@ -69,6 +69,25 @@ static void test_invalid_settings(void)
     g_assert_false(xemu_stereo_capture_input());
 }
 
+static void test_downsampling_settings(void)
+{
+    for (int method = CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_OFF;
+         method < CONFIG_DISPLAY_QUALITY_DOWNSAMPLING__COUNT; method++) {
+        g_config.display.quality.downsampling = method;
+        xemu_stereo_publish();
+        g_assert_cmpint(xemu_stereo_get().downsampling, ==, method);
+    }
+    g_config.display.quality.downsampling = -1;
+    xemu_stereo_publish();
+    g_assert_cmpint(xemu_stereo_get().downsampling, ==,
+                    CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_OFF);
+    g_config.display.quality.downsampling =
+        CONFIG_DISPLAY_QUALITY_DOWNSAMPLING__COUNT;
+    xemu_stereo_publish();
+    g_assert_cmpint(xemu_stereo_get().downsampling, ==,
+                    CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_OFF);
+}
+
 static gint published;
 
 static gpointer read_snapshots(gpointer data)
@@ -102,6 +121,7 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/stereoscopy/settings", test_settings);
+    g_test_add_func("/stereoscopy/downsampling", test_downsampling_settings);
     g_test_add_func("/stereoscopy/invalid-settings", test_invalid_settings);
     g_test_add_func("/stereoscopy/coherent-snapshots", test_coherent_snapshots);
     return g_test_run();

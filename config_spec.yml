@@ -348,6 +348,12 @@ display:
     surface_scale:
       type: number
       default: 1.0
+    downsampling:
+      # Reduce scaled Vulkan output to the guest's native resolution before
+      # applying the window filter. Inactive at surface_scale <= 1.
+      type: enum
+      values: ["off", box, nearest, bilinear]
+      default: "off"
   filtering:
     # How the guest frame is scaled up to the window. linear/nearest are
     # the classic blits; fsr/bicubic/lanczos are upscalers that only do
