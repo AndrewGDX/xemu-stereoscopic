@@ -94,6 +94,11 @@ static GLuint create_gl_shader(GLenum gl_shader_type,
 
 static void set_texture_sampler_uniforms(ShaderBinding *binding)
 {
+    GLint blend_loc = glGetUniformLocation(binding->gl_program,
+                                           "blendDestination");
+    if (blend_loc >= 0) {
+        glUniform1i(blend_loc, NV2A_MAX_TEXTURES);
+    }
     for (int i = 0; i < NV2A_MAX_TEXTURES; i++) {
         char samplerName[16];
         snprintf(samplerName, sizeof(samplerName), "texSamp%d", i);

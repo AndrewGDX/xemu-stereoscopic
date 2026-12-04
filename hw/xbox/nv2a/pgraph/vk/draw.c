@@ -975,6 +975,7 @@ static void finalize_clear_shaders(PGRAPHState *pg)
 static inline gpointer render_pass_state_to_key(const RenderPassState *s)
 {
     uint64_t v = (uint64_t)s->color_format | ((uint64_t)s->zeta_format << 32);
+    v |= (uint64_t)s->signed_blend << 63;
     return GSIZE_TO_POINTER((gsize)v);
 }
 
@@ -1074,6 +1075,9 @@ static void init_render_pass_state(PGRAPHState *pg, RenderPassState *state)
 {
     PGRAPHVkState *r = pg->vk_renderer_state;
 
+    state->signed_blend = !pg->clearing && r->color_binding &&
+                          r->shader_binding &&
+                          r->shader_binding->state.psh.signed_blend;
     state->color_format = r->color_binding ?
                               r->color_binding->host_fmt.vk_format :
                               VK_FORMAT_UNDEFINED;
@@ -1091,7 +1095,7 @@ static VkRenderPass create_render_pass(PGRAPHVkState *r, RenderPassState *state)
     bool color = state->color_format != VK_FORMAT_UNDEFINED;
     bool zeta = state->zeta_format != VK_FORMAT_UNDEFINED;
 
-    VkAttachmentReference color_reference;
+    VkAttachmentReference color_reference = {0};
     if (color) {
         attachments[num_attachments] = (VkAttachmentDescription){
             .format = state->color_format,
@@ -1157,10 +1161,22 @@ static VkRenderPass create_render_pass(PGRAPHVkState *r, RenderPassState *state)
             VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
     }
 
+    VkAttachmentReference input_reference = color_reference;
+    if (state->signed_blend) {
+        color_reference.layout = VK_IMAGE_LAYOUT_GENERAL;
+        input_reference.layout = VK_IMAGE_LAYOUT_GENERAL;
+        dependency.srcStageMask |= VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        dependency.srcAccessMask |= VK_ACCESS_MEMORY_WRITE_BIT;
+        dependency.dstStageMask |= VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+        dependency.dstAccessMask |= VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
+    }
+
     VkSubpassDescription subpass = {
         .pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS,
         .colorAttachmentCount = color ? 1 : 0,
         .pColorAttachments = color ? &color_reference : NULL,
+        .inputAttachmentCount = state->signed_blend ? 1 : 0,
+        .pInputAttachments = state->signed_blend ? &input_reference : NULL,
         .pDepthStencilAttachment = zeta ? &depth_reference : NULL,
     };
 
@@ -1617,7 +1633,9 @@ static void pgraph_vk_get_raster_state(PGRAPHState *pg, RasterState *rs)
         nv2a_vk_bounds_check(dfactor < ARRAY_SIZE(pgraph_blend_factor_vk_map));
         nv2a_vk_bounds_check(equation < ARRAY_SIZE(pgraph_blend_equation_vk_map));
 
-        rs->blend_enable = VK_TRUE;
+        rs->blend_enable =
+            equation != PGRAPH_BLEND_REVERSE_SUBTRACT_SIGNED &&
+            equation != PGRAPH_BLEND_ADD_SIGNED;
         rs->blend_src_factor = pgraph_blend_factor_vk_map[sfactor];
         rs->blend_dst_factor = pgraph_blend_factor_vk_map[dfactor];
         rs->blend_op = pgraph_blend_equation_vk_map[equation];
@@ -2182,8 +2200,13 @@ typedef struct StereoQueryDraw {
     int32_t vertex_offset;
 } StereoQueryDraw;
 
-static void draw_stereo(PGRAPHVkState *r, bool indexed, uint32_t count,
-                        uint32_t first, int32_t vertex_offset)
+static void begin_draw(PGRAPHState *pg);
+static void end_render_pass(PGRAPHVkState *r);
+static void end_stereo_query_batch(PGRAPHVkState *r);
+
+static void draw_stereo_primitive(PGRAPHVkState *r, bool indexed,
+                                   uint32_t count, uint32_t first,
+                                   int32_t vertex_offset)
 {
     bool queried = r->stereo_enabled && r->query_in_flight;
     unsigned instances = r->stereo_enabled && !queried ? 2 : 1;
@@ -2200,6 +2223,34 @@ static void draw_stereo(PGRAPHVkState *r, bool indexed, uint32_t count,
         }
         StereoQueryDraw draw = { indexed, count, first, vertex_offset };
         g_array_append_val(r->stereo_query_draws, draw);
+    }
+}
+
+static void draw_stereo(PGRAPHState *pg, bool indexed, uint32_t count,
+                        uint32_t first, int32_t vertex_offset)
+{
+    PGRAPHVkState *r = pg->vk_renderer_state;
+    if (!r->shader_binding->state.psh.signed_blend) {
+        draw_stereo_primitive(r, indexed, count, first, vertex_offset);
+        return;
+    }
+
+    /* List primitives and DRAW_ARRAYS ranges can overlap. Store each
+     * result before loading the destination for the next primitive. */
+    VkPrimitiveTopology topology =
+        get_primitive_topology(r, &r->shader_binding->state.geom);
+    uint32_t step = count;
+    switch (topology) {
+    case VK_PRIMITIVE_TOPOLOGY_POINT_LIST: step = 1; break;
+    case VK_PRIMITIVE_TOPOLOGY_LINE_LIST: step = 2; break;
+    case VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST: step = 3; break;
+    default: break;
+    }
+    for (uint32_t i = 0; step && i + step <= count; i += step) {
+        end_stereo_query_batch(r);
+        end_render_pass(r);
+        begin_draw(pg);
+        draw_stereo_primitive(r, indexed, step, first + i, vertex_offset);
     }
 }
 
@@ -3755,7 +3806,7 @@ void pgraph_vk_flush_draw(NV2AState *d)
                                   buffer_offset, VK_INDEX_TYPE_UINT32);
                 nsprof_event(NSPROF_EV_VK_DRAW_CALL);
                 count_fan_draw(pg);
-                draw_stereo(r, true, all_offset, 0, -(int32_t)min_start);
+                draw_stereo(pg, true, all_offset, 0, -(int32_t)min_start);
             }
         } else {
             for (int i = 0; i < pg->draw_arrays_length; i++) {
@@ -3764,7 +3815,7 @@ void pgraph_vk_flush_draw(NV2AState *d)
                 NV2A_VK_DPRINTF("- [%d] Start:%d Count:%d", i, start, count);
                 nsprof_event(NSPROF_EV_VK_DRAW_CALL);
                 count_fan_draw(pg);
-                draw_stereo(r, false, count, start - min_start, 0);
+                draw_stereo(pg, false, count, start - min_start, 0);
             }
         }
         end_draw(pg);
@@ -3844,7 +3895,7 @@ void pgraph_vk_flush_draw(NV2AState *d)
                                     VK_INDEX_TYPE_UINT32);
             nsprof_event(NSPROF_EV_VK_DRAW_CALL);
             count_fan_draw(pg);
-            draw_stereo(r, true, index_count, 0, -(int32_t)min_element);
+            draw_stereo(pg, true, index_count, 0, -(int32_t)min_element);
         }
         end_draw(pg);
         pgraph_vk_end_debug_marker(r, r->command_buffer);
@@ -3906,12 +3957,12 @@ void pgraph_vk_flush_draw(NV2AState *d)
                                   index_offset, VK_INDEX_TYPE_UINT32);
                 nsprof_event(NSPROF_EV_VK_DRAW_CALL);
                 count_fan_draw(pg);
-                draw_stereo(r, true, index_count, 0, 0);
+                draw_stereo(pg, true, index_count, 0, 0);
             }
         } else {
             nsprof_event(NSPROF_EV_VK_DRAW_CALL);
             count_fan_draw(pg);
-            draw_stereo(r, false, pg->inline_buffer_length, 0, 0);
+            draw_stereo(pg, false, pg->inline_buffer_length, 0, 0);
         }
         end_draw(pg);
         pgraph_vk_end_debug_marker(r, r->command_buffer);
@@ -3980,12 +4031,12 @@ void pgraph_vk_flush_draw(NV2AState *d)
                                   index_offset, VK_INDEX_TYPE_UINT32);
                 nsprof_event(NSPROF_EV_VK_DRAW_CALL);
                 count_fan_draw(pg);
-                draw_stereo(r, true, actual_index_count, 0, 0);
+                draw_stereo(pg, true, actual_index_count, 0, 0);
             }
         } else {
             nsprof_event(NSPROF_EV_VK_DRAW_CALL);
             count_fan_draw(pg);
-            draw_stereo(r, false, index_count, 0, 0);
+            draw_stereo(pg, false, index_count, 0, 0);
         }
         end_draw(pg);
         pgraph_vk_end_debug_marker(r, r->command_buffer);

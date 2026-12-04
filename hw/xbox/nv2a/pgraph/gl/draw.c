@@ -191,6 +191,9 @@ void pgraph_gl_draw_begin(NV2AState *d)
                                      NV_PGRAPH_BLEND_EQN);
         assert(equation < ARRAY_SIZE(pgraph_blend_equation_gl_map));
         glBlendEquation(pgraph_blend_equation_gl_map[equation]);
+        if (r->shader_binding->state.psh.signed_blend) {
+            glDisable(GL_BLEND);
+        }
 
         uint32_t blend_color = pgraph_reg_r(pg, NV_PGRAPH_BLENDCOLOR);
         float gl_blend_color[4];
@@ -390,6 +393,53 @@ void pgraph_gl_draw_end(NV2AState *d)
     NV2A_GL_DGROUP_END();
 }
 
+static void copy_blend_destination(PGRAPHState *pg)
+{
+    PGRAPHGLState *r = pg->gl_renderer_state;
+    if (!r->shader_binding->state.psh.signed_blend || !r->color_binding) {
+        return;
+    }
+    if (!r->gl_blend_destination) {
+        glGenTextures(1, &r->gl_blend_destination);
+    }
+    GLint active;
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &active);
+    glActiveTexture(GL_TEXTURE0 + NV2A_MAX_TEXTURES);
+    glBindTexture(GL_TEXTURE_2D, r->gl_blend_destination);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    unsigned int width = r->color_binding->width;
+    unsigned int height = r->color_binding->height;
+    pgraph_apply_scaling_factor(pg, &width, &height);
+    glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 0, 0, width, height, 0);
+    glActiveTexture(active);
+}
+
+static void draw_with_blending(PGRAPHState *pg, bool indexed,
+                               unsigned int first, unsigned int count)
+{
+    PGRAPHGLState *r = pg->gl_renderer_state;
+    GLenum mode = r->shader_binding->gl_primitive_mode;
+    unsigned int step = count;
+    if (r->shader_binding->state.psh.signed_blend) {
+        switch (mode) {
+        case GL_POINTS: step = 1; break;
+        case GL_LINES: step = 2; break;
+        case GL_TRIANGLES: step = 3; break;
+        default: break;
+        }
+    }
+    for (unsigned int i = 0; step && i + step <= count; i += step) {
+        copy_blend_destination(pg);
+        if (indexed) {
+            glDrawElements(mode, step, GL_UNSIGNED_INT,
+                           (void *)(uintptr_t)((first + i) * sizeof(uint32_t)));
+        } else {
+            glDrawArrays(mode, first + i, step);
+        }
+    }
+}
+
 void pgraph_gl_flush_draw(NV2AState *d)
 {
     PGRAPHState *pg = &d->pgraph;
@@ -411,10 +461,16 @@ void pgraph_gl_flush_draw(NV2AState *d)
                                       pg->draw_arrays_max_count - 1,
                                       false, 0,
                                       pg->draw_arrays_max_count - 1);
-        glMultiDrawArrays(r->shader_binding->gl_primitive_mode,
-                          pg->draw_arrays_start,
-                          pg->draw_arrays_count,
-                          pg->draw_arrays_length);
+        if (r->shader_binding->state.psh.signed_blend) {
+            for (unsigned int i = 0; i < pg->draw_arrays_length; i++) {
+                draw_with_blending(pg, false, pg->draw_arrays_start[i],
+                                   pg->draw_arrays_count[i]);
+            }
+        } else {
+            glMultiDrawArrays(r->shader_binding->gl_primitive_mode,
+                              pg->draw_arrays_start, pg->draw_arrays_count,
+                              pg->draw_arrays_length);
+        }
     } else if (pg->inline_elements_length) {
         NV2A_GL_DPRINTF(false, "Inline Elements");
         nv2a_profile_inc_counter(NV2A_PROF_INLINE_ELEMENTS);
@@ -453,9 +509,7 @@ void pgraph_gl_flush_draw(NV2AState *d)
         } else {
             nv2a_profile_inc_counter(NV2A_PROF_GEOM_BUFFER_UPDATE_4_NOTDIRTY);
         }
-        glDrawElements(r->shader_binding->gl_primitive_mode,
-                       pg->inline_elements_length, GL_UNSIGNED_INT,
-                       (void *)0);
+        draw_with_blending(pg, true, 0, pg->inline_elements_length);
     } else if (pg->inline_buffer_length) {
         NV2A_GL_DPRINTF(false, "Inline Buffer");
         nv2a_profile_inc_counter(NV2A_PROF_INLINE_BUFFERS);
@@ -486,15 +540,13 @@ void pgraph_gl_flush_draw(NV2AState *d)
             }
         }
 
-        glDrawArrays(r->shader_binding->gl_primitive_mode,
-                     0, pg->inline_buffer_length);
+        draw_with_blending(pg, false, 0, pg->inline_buffer_length);
     } else if (pg->inline_array_length) {
         NV2A_GL_DPRINTF(false, "Inline Array");
         nv2a_profile_inc_counter(NV2A_PROF_INLINE_ARRAYS);
 
         unsigned int index_count = pgraph_gl_bind_inline_array(d);
-        glDrawArrays(r->shader_binding->gl_primitive_mode,
-                     0, index_count);
+        draw_with_blending(pg, false, 0, index_count);
     } else {
         NV2A_GL_DPRINTF(true, "EMPTY NV097_SET_BEGIN_END");
     }

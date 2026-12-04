@@ -1398,7 +1398,8 @@ static void create_surface_image(PGRAPHState *pg, SurfaceBinding *surface)
         .tiling = VK_IMAGE_TILING_OPTIMAL,
         .initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
         .usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
-                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | surface->host_fmt.usage,
+                 VK_IMAGE_USAGE_TRANSFER_SRC_BIT | surface->host_fmt.usage |
+                 (surface->color ? VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT : 0),
         .samples = VK_SAMPLE_COUNT_1_BIT,
         .sharingMode = VK_SHARING_MODE_EXCLUSIVE,
     };

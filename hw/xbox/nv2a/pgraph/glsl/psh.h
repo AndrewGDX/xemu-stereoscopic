@@ -64,6 +64,8 @@ typedef struct PshState {
     bool shadow_map[4];
     enum PshShadowDepthFunc shadow_depth_func;
 
+    /* Zero for fixed-function blending, otherwise a PgraphBlendEquation. */
+    unsigned int signed_blend;
     bool alpha_test;
     enum PshAlphaFunc alpha_func;
 

@@ -1547,6 +1547,8 @@ void pgraph_gl_finalize_surfaces(PGRAPHState *pg)
     PGRAPHGLState *r = pg->gl_renderer_state;
 
     flush_surfaces(d);
+    glDeleteTextures(1, &r->gl_blend_destination);
+    r->gl_blend_destination = 0;
     glDeleteFramebuffers(1, &r->gl_framebuffer);
     r->gl_framebuffer = 0;
 

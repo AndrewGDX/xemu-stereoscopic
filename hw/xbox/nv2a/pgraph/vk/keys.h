@@ -26,6 +26,7 @@
 typedef struct RenderPassState {
     VkFormat color_format;
     VkFormat zeta_format;
+    bool signed_blend;
 } RenderPassState;
 
 /*

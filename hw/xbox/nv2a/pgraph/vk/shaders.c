@@ -46,6 +46,10 @@ static void create_descriptor_pool(PGRAPHState *pg)
         {
             .type = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
             .descriptorCount = NV2A_MAX_TEXTURES * num_tex_sets,
+        },
+        {
+            .type = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,
+            .descriptorCount = num_tex_sets,
         }
     };
 
@@ -106,7 +110,7 @@ static void create_descriptor_set_layout(PGRAPHState *pg)
      * offset from the legacy PSH_TEX_BINDING (=2) is dropped; the
      * shader generator emits the new numbering.
      */
-    VkDescriptorSetLayoutBinding tex_bindings[NV2A_MAX_TEXTURES];
+    VkDescriptorSetLayoutBinding tex_bindings[NV2A_MAX_TEXTURES + 1];
     for (int i = 0; i < NV2A_MAX_TEXTURES; i++) {
         tex_bindings[i] = (VkDescriptorSetLayoutBinding){
             .binding = i,
@@ -115,6 +119,12 @@ static void create_descriptor_set_layout(PGRAPHState *pg)
             .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
         };
     }
+    tex_bindings[NV2A_MAX_TEXTURES] = (VkDescriptorSetLayoutBinding){
+        .binding = NV2A_MAX_TEXTURES,
+        .descriptorCount = 1,
+        .descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,
+        .stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+    };
     VkDescriptorSetLayoutCreateInfo tex_info = {
         .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
         .bindingCount = ARRAY_SIZE(tex_bindings),
@@ -232,6 +242,7 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
         r->ubo_descriptor_set_index ==
             r->flight[r->current_flight].ubo_descriptor_set_base;
     bool need_tex_advance =
+        r->shader_binding->state.psh.signed_blend ||
         r->shader_bindings_changed ||
         r->descriptor_set_index ==
             r->flight[r->current_flight].descriptor_set_base ||
@@ -371,6 +382,21 @@ void pgraph_vk_update_descriptor_sets(PGRAPHState *pg)
         };
         vkUpdateDescriptorSets(r->device, 1, &tex_write, 0, NULL);
         nsprof_event(NSPROF_EV_TEX_SET_WRITE);
+        if (r->shader_binding->state.psh.signed_blend && r->color_binding) {
+            VkDescriptorImageInfo destination = {
+                .imageLayout = VK_IMAGE_LAYOUT_GENERAL,
+                .imageView = r->color_binding->image_view,
+            };
+            VkWriteDescriptorSet write = {
+                .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+                .dstSet = r->descriptor_sets[r->descriptor_set_index],
+                .dstBinding = NV2A_MAX_TEXTURES,
+                .descriptorType = VK_DESCRIPTOR_TYPE_INPUT_ATTACHMENT,
+                .descriptorCount = 1,
+                .pImageInfo = &destination,
+            };
+            vkUpdateDescriptorSets(r->device, 1, &write, 0, NULL);
+        }
         r->descriptor_set_index++;
     }
 }

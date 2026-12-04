@@ -169,6 +169,7 @@ typedef struct QueryReport {
 
 typedef struct PGRAPHGLState {
     GLuint gl_framebuffer;
+    GLuint gl_blend_destination;
     GLuint gl_display_buffer;
     GLint gl_display_buffer_internal_format;
     GLsizei gl_display_buffer_width;

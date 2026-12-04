@@ -90,6 +90,13 @@ void pgraph_glsl_set_psh_state(PGRAPHState *pg, PshState *state)
     state->final_inputs_0 = pgraph_reg_r(pg, NV_PGRAPH_COMBINESPECFOG0);
     state->final_inputs_1 = pgraph_reg_r(pg, NV_PGRAPH_COMBINESPECFOG1);
 
+    uint32_t blend = pgraph_reg_r(pg, NV_PGRAPH_BLEND);
+    unsigned int equation = GET_MASK(blend, NV_PGRAPH_BLEND_EQN);
+    state->signed_blend =
+        (blend & NV_PGRAPH_BLEND_EN) &&
+        (equation == PGRAPH_BLEND_REVERSE_SUBTRACT_SIGNED ||
+         equation == PGRAPH_BLEND_ADD_SIGNED) ? equation : 0;
+
     state->alpha_test = pgraph_reg_r(pg, NV_PGRAPH_CONTROL_0) &
                         NV_PGRAPH_CONTROL_0_ALPHATESTENABLE;
     state->alpha_func = (enum PshAlphaFunc)GET_MASK(
@@ -875,6 +882,17 @@ static MString* psh_convert(struct PixelShader *ps)
         mstring_append(preflight, "};\n");
     }
 
+    if (ps->state->signed_blend) {
+        if (ps->opts.vulkan) {
+            mstring_append_fmt(preflight,
+                "layout(input_attachment_index = 0, set = 1, binding = %d) "
+                "uniform subpassInput blendDestination;\n", NV2A_MAX_TEXTURES);
+        } else {
+            mstring_append(preflight,
+                "uniform sampler2D blendDestination;\n");
+        }
+    }
+
     if (ps->state->stereo) {
         mstring_append(preflight, "vec4 stereoFragmentCoordinate() {\n"
                                   "  vec4 p = gl_FragCoord; p.x -= "
@@ -1658,6 +1676,21 @@ static MString* psh_convert(struct PixelShader *ps)
                 g_strjoinv("stereoFragmentCoordinate()", parts);
             g_string_assign(bodies[i]->gstr, joined);
         }
+    }
+
+    if (ps->state->signed_blend) {
+        /* Destination coordinates stay in host space, including the right eye. */
+        mstring_append(ps->code, ps->opts.vulkan ?
+            "vec4 blendDst = subpassLoad(blendDestination);\n" :
+            "vec4 blendDst = texelFetch(blendDestination, ivec2(gl_FragCoord.xy), 0);\n");
+        mstring_append(ps->code,
+            "vec4 blendByte = round(clamp(fragColor, 0.0, 1.0) * 255.0);\n"
+            "vec4 blendSrc = clamp((blendByte - "
+            "mix(vec4(0.0), vec4(256.0), greaterThanEqual(blendByte, vec4(128.0)))) "
+            "/ 127.0, -1.0, 1.0);\n");
+        mstring_append_fmt(ps->code,
+            "fragColor = clamp(blendDst %s blendSrc, 0.0, 1.0);\n",
+            ps->state->signed_blend == PGRAPH_BLEND_ADD_SIGNED ? "+" : "-");
     }
 
     MString *final = mstring_new();

@@ -28,6 +28,11 @@
  * https://www.opengl.org/registry/specs/NV/register_combiners.txt
  */
 
+enum PgraphBlendEquation {
+    PGRAPH_BLEND_REVERSE_SUBTRACT_SIGNED = 5,
+    PGRAPH_BLEND_ADD_SIGNED = 6,
+};
+
 enum PS_TEXTUREMODES
 {                                 // valid in stage 0 1 2 3
     PS_TEXTUREMODES_NONE=                 0x00L, // * * * *
