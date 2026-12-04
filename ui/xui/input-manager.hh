@@ -12,6 +12,7 @@ protected:
 public:
 	InputManager();
 	void Update();
+	void StartControllerNavigation() { m_navigating_with_controller = true; }
 	inline bool IsNavigatingWithController() { return m_navigating_with_controller; }
 	inline bool MouseMoved() { return m_mouse_moved; }
 	inline uint32_t CombinedButtons() { return m_buttons; }

@@ -260,6 +260,7 @@ void xemu_hud_update(void)
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
     io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
     g_input_mgr.Update();
+    StereoPopupMapMouse(g_scene_mgr.IsDisplayingScene(g_popup_menu));
 
     ImGui::NewFrame();
     StereoOverlayUpdate();
@@ -339,6 +340,9 @@ void xemu_hud_update(void)
         } else if (menu_button ||
                    (ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
                     !ImGui::IsAnyItemFocused() && !ImGui::IsAnyItemHovered())) {
+            if (menu_button) {
+                g_input_mgr.StartControllerNavigation();
+            }
             g_scene_mgr.PushScene(g_popup_menu);
         } else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
             xemu_toggle_fullscreen();
@@ -551,23 +555,19 @@ extern "C" bool xemu_hud_busy(void)
 void xemu_hud_render()
 {
     ImGui::Render();
+    auto render = ImGui_ImplOpenGL3_RenderDrawData;
 #ifdef __APPLE__
     if (xemu_present_is_metal()) {
-        MetalImGuiRenderDrawData(ImGui::GetDrawData());
-    } else
-#endif
-    {
-        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        render = MetalImGuiRenderDrawData;
     }
-
-#ifdef __APPLE__
-    if (xemu_present_is_metal()) {
-        StereoOverlayRender(MetalImGuiRenderDrawData);
-    } else
 #endif
-    {
-        StereoOverlayRender(ImGui_ImplOpenGL3_RenderDrawData);
+    if (g_scene_mgr.IsDisplayingScene(g_popup_menu)) {
+        StereoPopupRender(render, ImGui::GetDrawData(),
+                          PopupMenuScene::IsDrawList);
+    } else {
+        render(ImGui::GetDrawData());
     }
+    StereoOverlayRender(render);
 
     if (g_vsync != g_config.display.window.vsync) {
         g_vsync = g_config.display.window.vsync;

@@ -35,6 +35,11 @@ bool SceneManager::IsDisplayingScene()
     return m_active_scene != nullptr || m_scenes.size() > 0;
 }
 
+bool SceneManager::IsDisplayingScene(const Scene &scene) const
+{
+    return m_active_scene == &scene;
+}
+
 bool SceneManager::Draw()
 {
     if (m_active_scene) {

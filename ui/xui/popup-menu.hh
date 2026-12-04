@@ -69,6 +69,7 @@ protected:
     // TitleInfo m_title_info;
 
 public:
+    static bool IsDrawList(const ImDrawList *list);
     void PushMenu(PopupMenu &menu) override;
     void PopMenu() override;
     void PushFocus() override;

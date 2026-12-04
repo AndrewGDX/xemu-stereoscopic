@@ -20,8 +20,8 @@ void InputManager::Update()
     m_buttons = 0;
     int16_t axis[CONTROLLER_AXIS__COUNT] = {0};
 
-    // If we are rebinding a controller, prevent navigation
-    if (!g_main_menu.IsInputRebinding()) {
+    // Suspend HUD navigation while rebinding or using the stereo overlay.
+    if (!g_main_menu.IsInputRebinding() && !xemu_stereo_capture_input()) {
         ControllerState *iter;
         QTAILQ_FOREACH (iter, &available_controllers, entry) {
             if (iter->type != INPUT_DEVICE_SDL_GAMEPAD)
@@ -36,8 +36,9 @@ void InputManager::Update()
         }
     }
 
-    // If the mouse is moved, wake the ui
-    ImVec2 current_mouse_pos = ImGui::GetMousePos();
+    // Track physical motion independently of the stereo popup's coordinates.
+    ImVec2 current_mouse_pos;
+    SDL_GetMouseState(&current_mouse_pos.x, &current_mouse_pos.y);
     m_mouse_moved = false;
     if ((current_mouse_pos.x != m_last_mouse_pos.x) ||
         (current_mouse_pos.y != m_last_mouse_pos.y) ||

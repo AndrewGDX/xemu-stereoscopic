@@ -489,6 +489,14 @@ public:
 
 RootPopupMenu root_menu;
 
+bool PopupMenuScene::IsDrawList(const ImDrawList *list)
+{
+    const char *name = list->_OwnerName;
+    return name && (strcmp(name, "###PopupMenu") == 0 ||
+                    strcmp(name, "###PopupMenuNav") == 0 ||
+                    strcmp(name, "###NavControlAnnotation") == 0);
+}
+
 void PopupMenuScene::PushMenu(PopupMenu &menu)
 {
     menu.Show(m_view_stack.size() ? EASE_VECTOR_LEFT : EASE_VECTOR_DOWN);

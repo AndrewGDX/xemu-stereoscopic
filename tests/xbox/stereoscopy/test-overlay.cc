@@ -17,6 +17,7 @@ ControllerState *bound_controllers[4];
 ViewportManager g_viewport_mgr;
 static SDL_Window *window;
 static int saves, renders;
+static ControllerState pad;
 void xemu_release_guest_keys()
 {
 }
@@ -64,6 +65,142 @@ static void check_pair(ImDrawData *data)
         }
     }
     renders++;
+}
+
+static void overlay_frame()
+{
+    ImGui::NewFrame();
+    ImGui::Render();
+    StereoOverlayUpdate();
+}
+
+static void press(uint32_t button)
+{
+    pad.buttons = button;
+    overlay_frame();
+    pad.buttons = 0;
+    overlay_frame();
+}
+
+static void check_navigation()
+{
+    bound_controllers[0] = &pad;
+    pad.type = INPUT_DEVICE_SDL_GAMEPAD;
+    // The first setting has focus immediately. The analog stick has no effect.
+    pad.axis[CONTROLLER_AXIS_LSTICK_Y] = -32768;
+    overlay_frame();
+    pad.axis[CONTROLLER_AXIS_LSTICK_Y] = 0;
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpfloat(g_config.display.quality.surface_scale, ==, 2.0f);
+    press(CONTROLLER_BUTTON_DPAD_DOWN);
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpint(g_config.display.quality.downsampling, ==,
+                    CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_BOX);
+
+    press(CONTROLLER_BUTTON_BLACK);
+    press(CONTROLLER_BUTTON_DPAD_UP);
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpfloat_with_epsilon(g_config.display.stereoscopy.temperature,
+                                  0.02f, 0.0001f);
+    press(CONTROLLER_BUTTON_DPAD_DOWN);
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpfloat(g_config.display.stereoscopy.shift, ==, 1.0f);
+    press(CONTROLLER_BUTTON_DPAD_LEFT);
+    g_assert_cmpfloat(g_config.display.stereoscopy.shift, ==, 0.0f);
+    press(CONTROLLER_BUTTON_A);
+    press(CONTROLLER_BUTTON_DPAD_DOWN);
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpfloat(g_config.display.stereoscopy.tilt, ==, 1.0f);
+    press(CONTROLLER_BUTTON_WHITE);
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpfloat(g_config.display.quality.surface_scale, ==, 3.0f);
+
+    for (int i = 0; i < 7; i++) {
+        press(CONTROLLER_BUTTON_DPAD_DOWN);
+    }
+    g_config.display.stereoscopy.separation = 20.0f;
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpfloat(g_config.display.stereoscopy.separation, ==, 21.0f);
+    press(CONTROLLER_BUTTON_DPAD_DOWN);
+    g_config.display.stereoscopy.convergence = 150.0f;
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpfloat(g_config.display.stereoscopy.convergence, ==, 160.0f);
+    press(CONTROLLER_BUTTON_Y);
+    SDL_Event text = {};
+    text.type = SDL_EVENT_TEXT_INPUT;
+    text.text.text = "37.5";
+    g_assert_true(StereoOverlayProcessEvent(&text));
+    overlay_frame();
+    g_assert_cmpfloat(g_config.display.stereoscopy.convergence, ==, 37.5f);
+    press(CONTROLLER_BUTTON_Y);
+    press(CONTROLLER_BUTTON_DPAD_DOWN);
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpint(g_config.display.stereoscopy.ui_detection, ==,
+                    CONFIG_DISPLAY_STEREOSCOPY_UI_DETECTION_ADVANCED);
+    press(CONTROLLER_BUTTON_DPAD_DOWN);
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpfloat(g_config.display.stereoscopy.ui_depth, ==, 2.0f);
+    press(CONTROLLER_BUTTON_DPAD_DOWN);
+    press(CONTROLLER_BUTTON_DPAD_LEFT);
+    g_assert_cmpfloat(g_config.display.stereoscopy.second_layer_parallax, ==,
+                      -2.0f);
+    press(CONTROLLER_BUTTON_DPAD_DOWN);
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpfloat(g_config.display.stereoscopy.ui_threshold, ==, 10.0f);
+    press(CONTROLLER_BUTTON_DPAD_DOWN);
+    press(CONTROLLER_BUTTON_A);
+    g_assert_true(g_config.display.stereoscopy.mono_reflections);
+
+    press(CONTROLLER_BUTTON_BLACK);
+    press(CONTROLLER_BUTTON_WHITE);
+    press(CONTROLLER_BUTTON_DPAD_UP);
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpint(g_config.display.stereoscopy.placement, ==,
+                    CONFIG_DISPLAY_STEREOSCOPY_PLACEMENT_CENTER);
+    press(CONTROLLER_BUTTON_DPAD_DOWN);
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpfloat(g_config.display.quality.surface_scale, ==, 4.0f);
+    bound_controllers[0] = nullptr;
+}
+
+static bool is_popup_list(const ImDrawList *list)
+{
+    return list->_OwnerName && strncmp(list->_OwnerName, "Popup", 5) == 0;
+}
+
+static void check_popup_pair(ImDrawData *data)
+{
+    // Only the popup and its button hints are duplicated.
+    g_assert_cmpint(data->CmdListsCount, ==, 5);
+    g_assert_cmpstr(data->CmdLists[0]->_OwnerName, ==, "HUD");
+    for (int i = 1; i < data->CmdListsCount; i += 2) {
+        ImDrawList *left = data->CmdLists[i], *right = data->CmdLists[i + 1];
+        g_assert_cmpint(left->VtxBuffer.Size, >, 0);
+        g_assert_cmpint(left->VtxBuffer.Size, ==, right->VtxBuffer.Size);
+        for (int j = 0; j < left->VtxBuffer.Size; j++) {
+            g_assert_cmpfloat_with_epsilon(right->VtxBuffer[j].pos.x -
+                                               left->VtxBuffer[j].pos.x,
+                                           840, 0.001);
+            g_assert_cmpfloat_with_epsilon(right->VtxBuffer[j].pos.y,
+                                           left->VtxBuffer[j].pos.y, 0.001);
+        }
+    }
+}
+
+static void check_popup()
+{
+    ImGui::NewFrame();
+    const char *names[] = { "HUD", "Popup Menu", "Popup Hints" };
+    for (const char *name : names) {
+        ImGui::SetNextWindowPos(ImVec2(500, 500));
+        ImGui::SetNextWindowSize(ImVec2(200, 100));
+        ImGui::Begin(name);
+        ImGui::TextUnformatted(name);
+        ImGui::End();
+    }
+    ImGui::Render();
+    StereoPopupRender(check_popup_pair, ImGui::GetDrawData(), is_popup_list);
 }
 
 static void check_config_roundtrip()
@@ -152,18 +289,45 @@ int main(int argc, char **argv)
         }
         StereoOverlayUpdate();
         StereoOverlayRender(check_pair);
+        check_popup();
         g_assert_cmpint(saves, ==, 0);
     }
     g_assert_cmpint(renders, ==, 4);
+    check_navigation();
+    bound_controllers[0] = &pad;
+    press(CONTROLLER_BUTTON_DPAD_DOWN);
     StereoOverlayProcessEvent(&chord);
     g_assert_false(StereoOverlayOpen());
     g_assert_cmpint(saves, ==, 1);
     StereoOverlayUpdate();
     g_assert_false(xemu_stereo_capture_input());
+
+    StereoOverlayProcessEvent(&chord);
+    overlay_frame();
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpint(g_config.display.quality.downsampling, ==,
+                    CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_NEAREST);
+    pad.buttons = CONTROLLER_BUTTON_B;
+    overlay_frame();
+    g_assert_false(StereoOverlayOpen());
+    g_assert_true(xemu_stereo_capture_input());
+    pad.buttons = CONTROLLER_BUTTON_A;
+    pad.axis[CONTROLLER_AXIS_LSTICK_X] = 12000;
+    overlay_frame();
+    g_assert_false(xemu_stereo_capture_input());
+    g_assert_cmpint(saves, ==, 2);
+    pad.buttons = 0;
+    StereoOverlayProcessEvent(&chord);
+    overlay_frame();
+    press(CONTROLLER_BUTTON_DPAD_RIGHT);
+    g_assert_cmpint(g_config.display.quality.downsampling, ==,
+                    CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_BILINEAR);
+    bound_controllers[0] = nullptr;
+
     StereoOverlayShutdown();
     ImGui::DestroyContext();
     SDL_DestroyWindow(window);
     SDL_Quit();
-    g_print("overlay: paired draw data, half/full layouts, input capture and "
-            "deferred save passed\n");
+    g_print("overlay: paired menus, navigation, text editing, input release "
+            "and deferred save passed\n");
 }
