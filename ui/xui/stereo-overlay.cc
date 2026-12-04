@@ -225,8 +225,10 @@ static void draw_settings()
                                       &config.second_layer_parallax, -100, 100,
                                       "%.0f");
         ImGui::EndDisabled();
-        ImGui::BeginDisabled(config.ui_detection !=
-                             CONFIG_DISPLAY_STEREOSCOPY_UI_DETECTION_UNSAFE);
+        bool uses_ui_threshold =
+            config.ui_detection == CONFIG_DISPLAY_STEREOSCOPY_UI_DETECTION_ADVANCED ||
+            config.ui_detection == CONFIG_DISPLAY_STEREOSCOPY_UI_DETECTION_UNSAFE;
+        ImGui::BeginDisabled(!uses_ui_threshold);
         changed |= ImGui::SliderFloat("UI Detection Threshold",
                                       &config.ui_threshold, 0, 1000, "%.0f");
         ImGui::EndDisabled();
