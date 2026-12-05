@@ -2516,9 +2516,7 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
         vmaCreateImage(r->allocator, &image_create_info, &alloc_create_info,
                        &snode->image, &snode->allocation, NULL);
     if (result != VK_SUCCESS && key.stereo) {
-        xemu_stereo_set_available(false,
-                                  "Stereo disabled: insufficient GPU memory");
-        r->stereo_allocation_failed = true;
+        pgraph_vk_stereo_image_failed(pg, "texture", result, &image_create_info);
         if (state.cubemap) {
             image_create_info.arrayLayers = 6;
         } else {
@@ -2528,6 +2526,7 @@ static void create_texture(PGRAPHState *pg, int texture_idx)
         result =
             vmaCreateImage(r->allocator, &image_create_info, &alloc_create_info,
                            &snode->image, &snode->allocation, NULL);
+        fprintf(stderr, "stereo: mono texture retry: VkResult=%d\n", result);
     }
     VK_CHECK(result);
 

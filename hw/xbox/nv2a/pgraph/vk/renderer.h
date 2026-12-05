@@ -1552,5 +1552,8 @@ void pgraph_vk_determine_gpu_properties(NV2AState *d);
 GPUProperties *pgraph_vk_get_gpu_properties(void);
 
 void pgraph_vk_stereo_update(PGRAPHState *pg);
+void pgraph_vk_stereo_image_failed(PGRAPHState *pg, const char *resource,
+                                   VkResult result,
+                                   const VkImageCreateInfo *image);
 
 #endif

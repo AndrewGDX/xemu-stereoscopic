@@ -11,8 +11,11 @@ static GMutex settings_lock;
 static XemuStereoSettings settings;
 static bool available;
 static bool capture_input;
-/* Reasons are static strings so readers never retain a freed message. */
-static const char *unavailable_reason = "Requires a compatible Vulkan GPU";
+static const char default_unavailable_reason[] =
+    "Select a compatible Vulkan renderer in Settings > Display and restart "
+    "xemu. See the log for GPU capabilities and initialization errors.";
+/* Interned reasons remain valid while the UI reads them on another thread. */
+static const char *unavailable_reason = default_unavailable_reason;
 
 static float finite_clamp(double value, float lo, float hi)
 {
@@ -71,11 +74,13 @@ XemuStereoSettings xemu_stereo_get(void)
 
 void xemu_stereo_set_available(bool value, const char *reason)
 {
+    const char *message = value ? "" : g_intern_string(
+        reason ? reason : default_unavailable_reason);
+    fprintf(stderr, "stereo: rendering %s%s%s\n",
+            value ? "available" : "unavailable", value ? "" : ": ", message);
+    qatomic_set(&unavailable_reason, message);
     if (!value && qatomic_read(&available) && reason) {
-        xemu_queue_notification(reason);
-    }
-    if (reason) {
-        qatomic_set(&unavailable_reason, reason);
+        xemu_queue_notification(message);
     }
     qatomic_set(&available, value);
 }

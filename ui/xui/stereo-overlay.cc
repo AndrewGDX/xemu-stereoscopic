@@ -110,10 +110,13 @@ void StereoPopupMapMouse(bool active)
 
 static void toggle_overlay(CloseControl control)
 {
-    if (!is_open && !xemu_stereo_available()) {
-        return;
-    }
     is_open = !is_open;
+    bool available = xemu_stereo_available();
+    fprintf(stderr, "stereo: overlay %s (rendering %s, mode=%d)%s%s\n",
+            is_open ? "opened" : "closed",
+            available ? "available" : "unavailable", xemu_stereo_get().mode,
+            available ? "" : ": ",
+            available ? "" : xemu_stereo_unavailable_reason());
     close_control = is_open ? CloseControl::None : control;
     xemu_stereo_set_capture_input(true);
     xemu_release_guest_keys();
@@ -154,6 +157,8 @@ bool StereoOverlayProcessEvent(const SDL_Event *event)
         ImGui::SetCurrentContext(overlay_context);
         if (event->type == SDL_EVENT_TEXT_INPUT) {
             ImGui::GetIO().AddInputCharactersUTF8(event->text.text);
+        } else if (event->type == SDL_EVENT_MOUSE_WHEEL) {
+            ImGui::GetIO().AddMouseWheelEvent(-event->wheel.x, event->wheel.y);
         } else if (event->type == SDL_EVENT_WINDOW_FOCUS_GAINED ||
                    event->type == SDL_EVENT_WINDOW_FOCUS_LOST) {
             ImGui::GetIO().AddFocusEvent(event->type ==
@@ -287,8 +292,7 @@ static void draw_settings()
     }
     ImGui::Begin("Stereo & Video", nullptr,
                  ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
-                     ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoScrollbar |
-                     ImGuiWindowFlags_NoScrollWithMouse);
+                     ImGuiWindowFlags_NoCollapse);
     if (restore_focus_on_open || !ImGui::GetCurrentContext()->NavWindow) {
         // FocusWindow restores the last item without reinitializing navigation.
         ImGui::FocusWindow(ImGui::GetCurrentWindow());
@@ -296,8 +300,11 @@ static void draw_settings()
         ImGui::SetNavCursorVisible(true);
         restore_focus_on_open = false;
     }
-    if (!xemu_stereo_available())
+    if (!xemu_stereo_available()) {
+        ImGui::TextUnformatted("Stereo rendering unavailable");
         ImGui::TextWrapped("%s", xemu_stereo_unavailable_reason());
+        ImGui::Separator();
+    }
     ImGui::TextColored(ImGui::GetStyleColorVec4(selected_tab == 0 ?
                            ImGuiCol_Text : ImGuiCol_TextDisabled),
                       "Video & Stereo (L1)");
@@ -391,7 +398,7 @@ static void draw_settings()
                               "scales vertex depth. Applies to recognized "
                               "perspective shaders; disable if depth looks wrong.");
         }
-        if (config.mode != CONFIG_DISPLAY_STEREOSCOPY_MODE_OFF) {
+        if (xemu_stereo_enabled()) {
             ImGui::TextWrapped("MetalFX and frame interpolation are bypassed "
                                "while stereo is active.");
         }

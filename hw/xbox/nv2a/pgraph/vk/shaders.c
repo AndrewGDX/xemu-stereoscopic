@@ -446,6 +446,7 @@ void pgraph_vk_shader_module_keys(PGRAPHVkState *r, const ShaderState *state,
         keys[1].kind = VK_SHADER_STAGE_GEOMETRY_BIT;
         keys[1].geom.state = state->geom;
         keys[1].geom.glsl_opts.vulkan = true;
+        keys[1].geom.glsl_opts.stereo = state->vsh.stereo;
         keys[1].geom.glsl_opts.omit_point_size = !r->supports_geom_point_size;
     }
 

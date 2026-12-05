@@ -1412,15 +1412,13 @@ static void create_surface_image(PGRAPHState *pg, SurfaceBinding *surface)
         vmaCreateImage(r->allocator, &image_create_info, &alloc_create_info,
                        &surface->image, &surface->allocation, NULL);
     if (result != VK_SUCCESS && surface->stereo_eyes == 2) {
-        xemu_stereo_set_available(false,
-                                  "Stereo disabled: insufficient GPU memory");
-        r->stereo_allocation_failed = true;
+        pgraph_vk_stereo_image_failed(pg, "surface", result, &image_create_info);
         surface->stereo_eyes = 1;
         image_create_info.extent.width = width;
         result =
             vmaCreateImage(r->allocator, &image_create_info, &alloc_create_info,
                            &surface->image, &surface->allocation, NULL);
-        fprintf(stderr, "nv2a: stereo allocation failed; restoring mono\n");
+        fprintf(stderr, "stereo: mono surface retry: VkResult=%d\n", result);
     }
     VK_CHECK(result);
 

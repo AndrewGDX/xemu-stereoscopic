@@ -101,6 +101,23 @@ static void test_downsampling_settings(void)
                     CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_OFF);
 }
 
+static void test_availability_reason(void)
+{
+    char *reason = g_strdup("The driver supports 128 bytes; 256 are required.");
+    xemu_stereo_set_available(false, reason);
+    memset(reason, 'x', strlen(reason));
+    g_free(reason);
+    g_assert_false(xemu_stereo_available());
+    g_assert_cmpstr(xemu_stereo_unavailable_reason(), ==,
+                    "The driver supports 128 bytes; 256 are required.");
+
+    xemu_stereo_set_available(true, NULL);
+    g_assert_cmpstr(xemu_stereo_unavailable_reason(), ==, "");
+    xemu_stereo_set_available(false, NULL);
+    g_assert_nonnull(strstr(xemu_stereo_unavailable_reason(), "Vulkan"));
+    g_assert_null(strstr(xemu_stereo_unavailable_reason(), "128 bytes"));
+}
+
 static void test_projection_depth(void)
 {
     /* DPH oPos.w, v0, c[3]; then a viewport MAD writing only XYZ. */
@@ -216,6 +233,7 @@ int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
     g_test_add_func("/stereoscopy/settings", test_settings);
+    g_test_add_func("/stereoscopy/availability-reason", test_availability_reason);
     g_test_add_func("/stereoscopy/downsampling", test_downsampling_settings);
     g_test_add_func("/stereoscopy/projection-depth", test_projection_depth);
     g_test_add_func("/stereoscopy/position-passthrough", test_position_passthrough);

@@ -926,10 +926,11 @@ static bool create_logical_device(PGRAPHState *pg, Error **errp)
     VkPhysicalDeviceVulkan12Features features12 = {
         .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
     };
+    VkPhysicalDeviceVulkan12Features query = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
+    };
+    r->supports_stereo = false;
     if (r->vk_api_version >= VK_API_VERSION_1_2) {
-        VkPhysicalDeviceVulkan12Features query = {
-            .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
-        };
         VkPhysicalDeviceFeatures2 features2 = {
             .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2,
             .pNext = &query,
@@ -946,12 +947,61 @@ static bool create_logical_device(PGRAPHState *pg, Error **errp)
         features12.pNext = next_struct;
         next_struct = &features12;
     }
-    xemu_stereo_set_available(
-        r->supports_stereo,
-        "Stereo requires Vulkan 1.2, vertex viewport output, two viewports "
-        "and 256-byte push constants");
+    fprintf(stderr,
+            "stereo: Vulkan capabilities for %s (%s):\n"
+            "- API version: %u.%u.%u (requires 1.2)\n"
+            "- shaderOutputViewportIndex: %u (requires 1; queried at API >= 1.2)\n"
+            "- multiViewport: %u (requires 1)\n"
+            "- maxViewports: %u (requires >= 2)\n"
+            "- maxPushConstantsSize: %u bytes (requires >= 256)\n"
+            "- geometryShader: %u\n"
+            "- shaderTessellationAndGeometryPointSize: %u\n"
+            "- maxImageDimension2D: %u\n"
+            "- maxImageArrayLayers: %u\n",
+            r->device_props.deviceName, r->driver_desc,
+            VK_VERSION_MAJOR(r->vk_api_version),
+            VK_VERSION_MINOR(r->vk_api_version),
+            VK_VERSION_PATCH(r->vk_api_version),
+            query.shaderOutputViewportIndex,
+            r->enabled_physical_device_features.multiViewport,
+            r->device_props.limits.maxViewports,
+            r->device_props.limits.maxPushConstantsSize,
+            r->enabled_physical_device_features.geometryShader,
+            r->enabled_physical_device_features.shaderTessellationAndGeometryPointSize,
+            r->device_props.limits.maxImageDimension2D,
+            r->device_props.limits.maxImageArrayLayers);
+    g_autoptr(GString) stereo_reason = g_string_new("");
+    if (r->vk_api_version < VK_API_VERSION_1_2) {
+        g_string_append_printf(stereo_reason,
+                               "Vulkan %u.%u is below required 1.2.\n",
+                               VK_VERSION_MAJOR(r->vk_api_version),
+                               VK_VERSION_MINOR(r->vk_api_version));
+    } else if (!query.shaderOutputViewportIndex) {
+        g_string_append(stereo_reason,
+                        "The driver lacks vertex viewport-index output "
+                        "(shaderOutputViewportIndex).\n");
+    }
+    if (!r->enabled_physical_device_features.multiViewport) {
+        g_string_append(stereo_reason,
+                        "The driver lacks multiple viewports (multiViewport).\n");
+    }
+    if (r->device_props.limits.maxViewports < 2) {
+        g_string_append_printf(stereo_reason,
+                               "The GPU supports %u viewports; at least 2 "
+                               "are required.\n",
+                               r->device_props.limits.maxViewports);
+    }
+    if (r->device_props.limits.maxPushConstantsSize < 256) {
+        g_string_append_printf(stereo_reason,
+                               "The driver supports %u bytes of push "
+                               "constants; at least 256 are required.\n",
+                               r->device_props.limits.maxPushConstantsSize);
+    }
+    xemu_stereo_set_available(r->supports_stereo, stereo_reason->str);
     r->stereo = xemu_stereo_get();
     r->stereo_enabled = r->supports_stereo && r->stereo.mode;
+    fprintf(stderr, "stereo: initial mode=%d, rendering=%s\n", r->stereo.mode,
+            r->stereo_enabled ? "stereo" : "mono");
 
     /*
      * On Vulkan 1.3 and later glsl.c compiles for SPIR-V 1.6
@@ -1568,6 +1618,7 @@ void pgraph_vk_init_instance(PGRAPHState *pg, Error **errp)
     } else {
         error_setg(errp, "%s", msg);
     }
+    xemu_stereo_set_available(false, error_get_pretty(*errp));
 }
 
 void pgraph_vk_finalize_instance(PGRAPHState *pg)

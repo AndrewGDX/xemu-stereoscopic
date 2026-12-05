@@ -8,6 +8,23 @@ mono. Windows, Linux and Apple Silicon stereo rendering still need runtime
 validation; the capability checks alone do not establish driver compatibility. Open the overlay with Ctrl+Shift+F1 (Fn may be necessary
 on a Mac keyboard) or the first player's mapped L1+L2+L3 chord.
 
+The Stereoscopic Overlay menu action and both shortcuts always open the
+overlay, including with OpenGL or an unsupported Vulkan GPU. Video settings
+remain usable in mono. The overlay shows each unmet stereo requirement and
+its reported limit; scroll to reach settings below a long error message.
+The log records the GPU/driver, stereo capability checks, rendering and
+overlay transitions, and failed image allocations (Vulkan result, image
+dimensions/format, memory heap budgets and mono retry result). Initialization
+errors are logged and retained in the overlay. A failed image allocation
+disables stereo until the renderer is restarted; it does not close the overlay.
+
+On devices using geometry shaders (normally Windows and Linux), every emitted
+vertex forwards its eye, displacement and viewport index. Validate this path
+with the geometry XBE below in mono and stereo: both eyes must contain the
+scene, with the expected disparity, and Vulkan validation must report no
+missing shader inputs or viewport errors. Compare stereo Off against the same
+XBE on original Xbox hardware.
+
 The two instances use separate viewports and scissor rectangles in a wide
 color/depth target. Layered framebuffers were tested on Radeon Pro Vega 20:
 they corrupted the scene even with one unshifted instance; a single-layer

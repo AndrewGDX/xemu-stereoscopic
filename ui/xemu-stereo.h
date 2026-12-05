@@ -56,6 +56,7 @@ typedef struct XemuStereoSettings {
 /* Publish on the UI thread; consume a coherent copy on the renderer thread. */
 void xemu_stereo_publish(void);
 XemuStereoSettings xemu_stereo_get(void);
+/* Copies/interns the infrequent status reason; callers may free their string. */
 void xemu_stereo_set_available(bool available, const char *reason);
 bool xemu_stereo_available(void);
 const char *xemu_stereo_unavailable_reason(void);

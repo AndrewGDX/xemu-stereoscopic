@@ -274,6 +274,67 @@ static void check_config_roundtrip()
     g_config = {};
 }
 
+static void check_mono_overlay(ImDrawData *data)
+{
+    g_assert_true(data->Valid);
+    g_assert_cmpint(data->CmdLists.Size, ==, 1);
+    g_assert_cmpint(data->TotalVtxCount, >, 0);
+}
+
+static void check_unavailable_overlay(const SDL_Event &shortcut)
+{
+    xemu_stereo_set_available(false,
+        "The driver supports 128 bytes of push constants; at least 256 are "
+        "required. Stereo rendering is unavailable, but video settings "
+        "remain accessible. See the log for all GPU capabilities.");
+    g_assert_false(xemu_stereo_enabled());
+    int saved = saves;
+    StereoOverlayShow();
+    StereoOverlayShow();
+    g_assert_true(StereoOverlayOpen());
+    g_assert_true(xemu_stereo_capture_input());
+    overlay_frame();
+    overlay_frame();
+    StereoOverlayRender(check_mono_overlay);
+    g_assert_cmpint(saves, ==, saved);
+
+    SDL_Event wheel = {};
+    wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    wheel.wheel.y = -1;
+    g_assert_true(StereoOverlayProcessEvent(&wheel));
+    overlay_frame();
+    StereoOverlayProcessEvent(&shortcut);
+    overlay_frame();
+    g_assert_false(StereoOverlayOpen());
+    g_assert_false(xemu_stereo_capture_input());
+    saved++;
+    g_assert_cmpint(saves, ==, saved);
+
+    StereoOverlayProcessEvent(&shortcut);
+    g_assert_true(StereoOverlayOpen());
+    overlay_frame();
+    StereoOverlayProcessEvent(&shortcut);
+    overlay_frame();
+    g_assert_false(xemu_stereo_capture_input());
+    saved++;
+    g_assert_cmpint(saves, ==, saved);
+
+    bound_controllers[0] = &pad;
+    pad.buttons = CONTROLLER_BUTTON_WHITE | CONTROLLER_BUTTON_LSTICK;
+    pad.axis[CONTROLLER_AXIS_LTRIG] = 20000;
+    overlay_frame();
+    g_assert_true(StereoOverlayOpen());
+    pad.buttons = 0;
+    pad.axis[CONTROLLER_AXIS_LTRIG] = 0;
+    overlay_frame();
+    press(CONTROLLER_BUTTON_B);
+    g_assert_false(StereoOverlayOpen());
+    g_assert_false(xemu_stereo_capture_input());
+    saved++;
+    g_assert_cmpint(saves, ==, saved);
+    bound_controllers[0] = nullptr;
+}
+
 int main(int argc, char **argv)
 {
     g_test_init(&argc, &argv, NULL);
@@ -349,6 +410,9 @@ int main(int argc, char **argv)
                     CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_BILINEAR);
     bound_controllers[0] = nullptr;
 
+    StereoOverlayProcessEvent(&chord);
+    overlay_frame();
+    check_unavailable_overlay(chord);
     StereoOverlayShutdown();
     ImGui::DestroyContext();
     SDL_DestroyWindow(window);

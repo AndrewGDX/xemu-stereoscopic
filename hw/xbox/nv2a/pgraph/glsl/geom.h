@@ -38,6 +38,7 @@ typedef struct {
 
 typedef struct GenGeomGlslOptions {
     bool vulkan;
+    bool stereo;
     /*
      * Suppress the gl_PointSize passthrough in the GS. Default 0 = emit it
      * (GL always supports it; Vulkan drivers advertising

@@ -309,6 +309,15 @@ MString *pgraph_glsl_gen_geom(const GeomState *state, GenGeomGlslOptions opts)
                                true, true);
     pgraph_glsl_get_vtx_header(output, opts.vulkan, state->smooth_shading,
                                false, false, false);
+    if (opts.stereo) {
+        mstring_append(output,
+                       "layout(location = 13) flat in int v_stereoEye[];\n"
+                       "layout(location = 14) noperspective in float "
+                       "v_stereoDisplacement[];\n"
+                       "layout(location = 13) flat out int stereoEye;\n"
+                       "layout(location = 14) noperspective out float "
+                       "stereoDisplacement;\n");
+    }
 
     char vertex_order_buf[80];
     const char *vertex_order_body = "";
@@ -343,6 +352,7 @@ MString *pgraph_glsl_gen_geom(const GeomState *state, GenGeomGlslOptions opts)
         "void emit_vertex(int index, mat4 pz) {\n"
         "  gl_Position = gl_in[index].gl_Position;\n"
         "%s"
+        "%s"
         "  vtxD0 = v_vtxD0[%s];\n"
         "  vtxD1 = v_vtxD1[%s];\n"
         "  vtxB0 = v_vtxB0[%s];\n"
@@ -365,6 +375,9 @@ MString *pgraph_glsl_gen_geom(const GeomState *state, GenGeomGlslOptions opts)
          * creation doesn't fail capability validation on such drivers.
          */
         opts.omit_point_size ? "" : "  gl_PointSize = gl_in[index].gl_PointSize;\n",
+        opts.stereo ? "  stereoEye = v_stereoEye[index];\n"
+                      "  stereoDisplacement = v_stereoDisplacement[index];\n"
+                      "  gl_ViewportIndex = stereoEye;\n" : "",
         provoking_index,
         provoking_index,
         provoking_index,
