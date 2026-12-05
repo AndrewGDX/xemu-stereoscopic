@@ -242,7 +242,7 @@ display:
   stereoscopy:
     mode:
       type: enum
-      values: ['off', half_sbs, full_sbs]
+      values: ['off', half_sbs, full_sbs, half_tab, full_tab]
       default: half_sbs
     dominant_eye:
       type: enum

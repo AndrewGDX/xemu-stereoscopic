@@ -1846,6 +1846,12 @@ static void update_uniforms(PGRAPHState *pg, SurfaceBinding *surface)
     int height = disp->downsample.image ? disp->downsample.height : disp->height;
     uniform2f(l, disp->uloc_display_size, width, height);
     if (r->stereo_enabled) {
+        bool tab = r->stereo.mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_HALF_TAB ||
+                   r->stereo.mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_TAB;
+        uniform1i(l, uniform_index(l, "top_bottom"), tab);
+        if (tab) {
+            uniform2f(l, disp->uloc_display_size, width * 2, height / 2);
+        }
         uniform1i(l, uniform_index(l, "swap_eyes"), r->stereo.swap_eyes);
         float aspect;
         switch (g_config.display.ui.aspect_ratio) {
@@ -1914,6 +1920,9 @@ static void render_downsample(PGRAPHState *pg, VkCommandBuffer cmd)
     uniform1iv(l, uniform_index(l, "output_size"), 2, output_size);
     uniform1i(l, uniform_index(l, "method"), d->downsample.filter);
     uniform1i(l, uniform_index(l, "eyes"), r->stereo_enabled ? 2 : 1);
+    uniform1i(l, uniform_index(l, "top_bottom"), r->stereo_enabled &&
+              (r->stereo.mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_HALF_TAB ||
+               r->stereo.mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_TAB));
     VkRenderPassBeginInfo pass_info = {
         .sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
         .renderPass = d->render_pass,
@@ -2673,8 +2682,14 @@ void pgraph_vk_render_display(PGRAPHState *pg)
     unsigned int width = native_width, height = native_height;
     pgraph_apply_scaling_factor(pg, &width, &height);
     if (r->stereo_enabled) {
-        width *= 2;
-        native_width *= 2;
+        if (r->stereo.mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_HALF_TAB ||
+            r->stereo.mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_TAB) {
+            height *= 2;
+            native_height *= 2;
+        } else {
+            width *= 2;
+            native_width *= 2;
+        }
     }
     bool downsample = filter != CONFIG_DISPLAY_QUALITY_DOWNSAMPLING_OFF;
     unsigned int output_width = downsample ? native_width : width;

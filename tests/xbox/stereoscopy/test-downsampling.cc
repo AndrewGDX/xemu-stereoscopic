@@ -29,16 +29,17 @@ static void replace(std::string &source, const char *from, const char *to)
     source.replace(at, strlen(from), to);
 }
 
-static void check(int scale, int eyes, int method, int pattern)
+static void check(int scale, int eyes, int method, int pattern, bool tab)
 {
-    const int w = 8 * eyes, h = 6, sw = w * scale, sh = h * scale;
+    const int w = 8 * (tab ? 1 : eyes), h = 6 * (tab ? eyes : 1);
+    const int sw = w * scale, sh = h * scale;
     std::vector<uint8_t> input(sw * sh * 4), output(w * h * 4);
     for (int y = 0; y < sh; y++) {
         for (int x = 0; x < sw; x++) {
             for (int c = 0; c < 4; c++) {
                 int value = pattern == 0 ? ((x + y) % 2) * 255 :
                             pattern == 1 ? (x > y ? 255 : 0) :
-                            pattern == 2 ? (x < sw / eyes ? 23 : 231) :
+                            pattern == 2 ? ((tab ? y < sh / eyes : x < sw / eyes) ? 23 : 231) :
                                            (x * 31 + y * 17 + c * 53) % 256;
                 input[(y * sw + x) * 4 + c] = c == 3 ? 255 : value;
             }
@@ -61,7 +62,7 @@ static void check(int scale, int eyes, int method, int pattern)
                            textures[1], 0);
     g_assert_cmpuint(glCheckFramebufferStatus(GL_FRAMEBUFFER), ==,
                      GL_FRAMEBUFFER_COMPLETE);
-    int params[] = { w, h, method, eyes };
+    int params[] = { w, h, method, eyes, tab, 0, 0, 0 };
     glGenBuffers(1, &buffer);
     glBindBuffer(GL_UNIFORM_BUFFER, buffer);
     glBufferData(GL_UNIFORM_BUFFER, sizeof(params), params, GL_STATIC_DRAW);
@@ -165,7 +166,10 @@ int main(int argc, char **argv)
         for (int eyes = 1; eyes <= 2; eyes++) {
             for (int method = 1; method <= 3; method++) {
                 for (int pattern = 0; pattern < 4; pattern++) {
-                    check(scale, eyes, method, pattern);
+                    check(scale, eyes, method, pattern, false);
+                    if (eyes == 2) {
+                        check(scale, eyes, method, pattern, true);
+                    }
                 }
             }
         }
@@ -177,5 +181,5 @@ int main(int argc, char **argv)
     SDL_GL_DestroyContext(context);
     SDL_DestroyWindow(window);
     SDL_Quit();
-    g_print("72 GPU reductions match CPU references (2x/3x/4x, mono/SBS)\n");
+    g_print("108 GPU reductions match CPU references (2x/3x/4x, mono/SBS/TAB)\n");
 }

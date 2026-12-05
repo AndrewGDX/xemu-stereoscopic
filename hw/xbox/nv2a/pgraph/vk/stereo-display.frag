@@ -13,6 +13,7 @@ layout(push_constant, std430) uniform PushConstants
     bool pvideo_color_key_enable;
     vec3 pvideo_color_key;
     bool swap_eyes;
+    bool top_bottom;
     float content_aspect;
     float fx[22];
 };
@@ -94,6 +95,12 @@ vec4 scene(vec2 local, int eye)
 void main()
 {
     vec2 uv = gl_FragCoord.xy / display_size;
+    if (top_bottom) {
+        // Convert the TAB output into the SBS coordinates used by the effects.
+        vec2 packed = gl_FragCoord.xy / (display_size * vec2(0.5, 2.0));
+        float eye = packed.y < 0.5 ? 0.0 : 1.0;
+        uv = vec2((packed.x + eye) * 0.5, packed.y * 2.0 - eye);
+    }
     int slot = uv.x < 0.5 ? 0 : 1;
     float sign = slot == 0 ? 1.0 : -1.0;
     float shift = fx[0] / display_size.x;

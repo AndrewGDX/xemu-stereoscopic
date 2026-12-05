@@ -1689,10 +1689,14 @@ void RenderFramebuffer(uintptr_t tex, int width, int height, bool flip,
 static float GetDisplayAspectRatio(int width, int height)
 {
     if (xemu_stereo_enabled()) {
-        return xemu_stereo_get().mode ==
-                       CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_SBS ?
-                   32.0f / 9.0f :
-                   16.0f / 9.0f;
+        switch (xemu_stereo_get().mode) {
+        case CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_SBS:
+            return 32.0f / 9.0f;
+        case CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_TAB:
+            return 8.0f / 9.0f;
+        default:
+            return 16.0f / 9.0f;
+        }
     }
     switch (g_config.display.ui.aspect_ratio) {
     case CONFIG_DISPLAY_UI_ASPECT_RATIO_NATIVE:

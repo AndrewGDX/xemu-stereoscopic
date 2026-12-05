@@ -6,6 +6,7 @@ layout(push_constant, std430) uniform PushConstants
     ivec2 output_size;
     int method;
     int eyes;
+    bool top_bottom;
 };
 layout(location = 0) out vec4 out_Color;
 
@@ -18,9 +19,12 @@ void main()
 {
     ivec2 source_size = textureSize(tex, 0);
     ivec2 pixel = ivec2(gl_FragCoord.xy);
-    int eye = pixel.x / (output_size.x / eyes);
-    ivec2 lo = ivec2(eye * (source_size.x / eyes), 0);
-    ivec2 hi = ivec2((eye + 1) * (source_size.x / eyes) - 1, source_size.y - 1);
+    int axis = top_bottom ? 1 : 0;
+    int eye = pixel[axis] / (output_size[axis] / eyes);
+    ivec2 lo = ivec2(0);
+    ivec2 hi = source_size - 1;
+    lo[axis] = eye * (source_size[axis] / eyes);
+    hi[axis] = (eye + 1) * (source_size[axis] / eyes) - 1;
     vec2 ratio = vec2(source_size) / vec2(output_size);
     vec2 center = (vec2(pixel) + 0.5) * ratio;
     if (method == 2) {

@@ -57,11 +57,15 @@ static void check_pair(ImDrawData *data)
         ImDrawList *left = data->CmdLists[i], *right = data->CmdLists[i + half];
         g_assert_cmpint(left->VtxBuffer.Size, ==, right->VtxBuffer.Size);
         for (int j = 0; j < left->VtxBuffer.Size; j++) {
+            int mode = g_config.display.stereoscopy.mode;
+            bool tab = mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_HALF_TAB ||
+                       mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_TAB;
             g_assert_cmpfloat_with_epsilon(right->VtxBuffer[j].pos.x -
                                                left->VtxBuffer[j].pos.x,
-                                           840, 0.001);
-            g_assert_cmpfloat_with_epsilon(right->VtxBuffer[j].pos.y,
-                                           left->VtxBuffer[j].pos.y, 0.001);
+                                           tab ? 0 : 840, 0.001);
+            g_assert_cmpfloat_with_epsilon(right->VtxBuffer[j].pos.y -
+                                               left->VtxBuffer[j].pos.y,
+                                           tab ? 472.5f : 0, 0.001);
         }
     }
     renders++;
@@ -179,11 +183,15 @@ static void check_popup_pair(ImDrawData *data)
         g_assert_cmpint(left->VtxBuffer.Size, >, 0);
         g_assert_cmpint(left->VtxBuffer.Size, ==, right->VtxBuffer.Size);
         for (int j = 0; j < left->VtxBuffer.Size; j++) {
+            int mode = g_config.display.stereoscopy.mode;
+            bool tab = mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_HALF_TAB ||
+                       mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_TAB;
             g_assert_cmpfloat_with_epsilon(right->VtxBuffer[j].pos.x -
                                                left->VtxBuffer[j].pos.x,
-                                           840, 0.001);
-            g_assert_cmpfloat_with_epsilon(right->VtxBuffer[j].pos.y,
-                                           left->VtxBuffer[j].pos.y, 0.001);
+                                           tab ? 0 : 840, 0.001);
+            g_assert_cmpfloat_with_epsilon(right->VtxBuffer[j].pos.y -
+                                               left->VtxBuffer[j].pos.y,
+                                           tab ? 472.5f : 0, 0.001);
         }
     }
 }
@@ -246,6 +254,22 @@ static void check_config_roundtrip()
             g_assert_true(saved.find(methods[method]) != std::string::npos);
         }
     }
+    const char *modes[] = { "off", "half_sbs", "full_sbs", "half_tab", "full_tab" };
+    for (int mode = 0; mode < 5; mode++) {
+        g_config.display.stereoscopy.mode =
+            static_cast<decltype(g_config.display.stereoscopy.mode)>(mode);
+        config_tree.update_from_struct(&g_config);
+        std::string saved = config_tree.generate_delta_toml();
+        config_tree.update_from_table(toml::parse(
+            "[display.stereoscopy]\nmode = 'half_sbs'\n"));
+        config_tree.update_from_table(toml::parse(saved));
+        config_tree.free_allocations(&g_config);
+        config_tree.store_to_struct(&g_config);
+        g_assert_cmpint(g_config.display.stereoscopy.mode, ==, mode);
+        if (mode != CONFIG_DISPLAY_STEREOSCOPY_MODE_HALF_SBS) {
+            g_assert_true(saved.find(modes[mode]) != std::string::npos);
+        }
+    }
     config_tree.free_allocations(&g_config);
     g_config = {};
 }
@@ -279,12 +303,13 @@ int main(int argc, char **argv)
     g_assert_true(StereoOverlayProcessEvent(&chord));
     g_assert_true(StereoOverlayOpen());
     g_assert_true(xemu_stereo_capture_input());
-    for (int frame = 0; frame < 4; frame++) {
+    for (int frame = 0; frame < 8; frame++) {
         ImGui::NewFrame();
         ImGui::Render();
-        if (frame == 2) {
+        if (frame % 2 == 0) {
             g_config.display.stereoscopy.mode =
-                CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_SBS;
+                static_cast<decltype(g_config.display.stereoscopy.mode)>(
+                    CONFIG_DISPLAY_STEREOSCOPY_MODE_HALF_SBS + frame / 2);
             xemu_stereo_publish();
         }
         StereoOverlayUpdate();
@@ -292,7 +317,7 @@ int main(int argc, char **argv)
         check_popup();
         g_assert_cmpint(saves, ==, 0);
     }
-    g_assert_cmpint(renders, ==, 4);
+    g_assert_cmpint(renders, ==, 8);
     check_navigation();
     bound_controllers[0] = &pad;
     press(CONTROLLER_BUTTON_DPAD_DOWN);

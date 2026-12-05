@@ -28,23 +28,33 @@ struct EyeRect {
 static EyeRect eye_rect(int eye, ImVec2 canvas)
 {
     bool stereo = xemu_stereo_enabled();
-    bool full = stereo && xemu_stereo_get().mode ==
-                              CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_SBS;
-    float aspect = full ? 32.0f / 9.0f : 16.0f / 9.0f;
+    int mode = xemu_stereo_get().mode;
+    bool tab = stereo && (mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_HALF_TAB ||
+                          mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_TAB);
+    bool full = stereo && (mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_SBS ||
+                           mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_TAB);
+    float aspect = 16.0f / 9.0f;
+    if (full) {
+        aspect *= tab ? 0.5f : 2.0f;
+    }
     float width = host_size.x, height = width / aspect;
     if (height > host_size.y) {
         height = host_size.y;
         width = height * aspect;
     }
-    float slot = width / (stereo ? 2 : 1);
-    // Half SBS is expanded horizontally by the stereo display.
-    float squeeze = stereo && !full ? 0.5f : 1.0f;
-    float scale = std::min(slot / (canvas.x * squeeze), height / canvas.y);
-    ImVec2 extent(canvas.x * scale * squeeze, canvas.y * scale);
-    float center_x = host_size.x * 0.5f + (stereo ? (eye - 0.5f) * slot : 0);
+    float slot_x = width / (stereo && !tab ? 2 : 1);
+    float slot_y = height / (tab ? 2 : 1);
+    ImVec2 squeeze(stereo && !tab && !full ? 0.5f : 1.0f,
+                   tab && !full ? 0.5f : 1.0f);
+    float scale = std::min(slot_x / (canvas.x * squeeze.x),
+                           slot_y / (canvas.y * squeeze.y));
+    ImVec2 extent = canvas * squeeze * scale;
+    float center_x = host_size.x * 0.5f +
+                     (stereo && !tab ? (eye - 0.5f) * slot_x : 0);
+    float center_y = host_size.y * 0.5f + (tab ? (eye - 0.5f) * slot_y : 0);
     return { ImVec2(center_x - extent.x * 0.5f,
-                    (host_size.y - extent.y) * 0.5f),
-             ImVec2(scale * squeeze, scale) };
+                    center_y - extent.y * 0.5f),
+             squeeze * scale };
 }
 
 static ImVec2 map_mouse(ImVec2 pos, ImVec2 canvas)
@@ -52,7 +62,12 @@ static ImVec2 map_mouse(ImVec2 pos, ImVec2 canvas)
     if (pos.x == -FLT_MAX || host_size.x <= 0 || host_size.y <= 0) {
         return pos;
     }
-    int eye = xemu_stereo_enabled() && pos.x >= host_size.x * 0.5f ? 1 : 0;
+    int mode = xemu_stereo_get().mode;
+    bool tab = mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_HALF_TAB ||
+               mode == CONFIG_DISPLAY_STEREOSCOPY_MODE_FULL_TAB;
+    int eye = xemu_stereo_enabled() &&
+                      (tab ? pos.y >= host_size.y * 0.5f :
+                             pos.x >= host_size.x * 0.5f) ? 1 : 0;
     EyeRect rect = eye_rect(eye, canvas);
     return (pos - rect.offset) / rect.scale;
 }
@@ -315,7 +330,9 @@ static void draw_settings()
                          { "Linear", "Nearest", "FSR", "Bicubic", "Lanczos" });
         ImGui::Separator();
         changed |= combo("Stereoscopic 3D Mode", config.mode,
-                         { "Off", "Half SBS", "Full SBS" });
+                         { "Off", "Half SBS (Side-by-Side)",
+                           "Full SBS (Side-by-Side)", "Half TAB (Top-and-Bottom)",
+                           "Full TAB (Top-and-Bottom)" });
         changed |= combo("Dominant Eye", config.dominant_eye,
                          { "None", "Left", "Right" });
         changed |= ImGui::Checkbox("Swap Eyes", &config.swap_eyes);
