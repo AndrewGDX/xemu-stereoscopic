@@ -17,9 +17,11 @@
 // along with this program.  If not, see <http://www.gnu.org/licenses/>.
 //
 #include "ui/xemu-notifications.h"
+#include "ui/xemu-stereo.h"
 #include "common.hh"
 #include "main-menu.hh"
 #include "menubar.hh"
+#include "stereo-overlay.hh"
 #include "misc.hh"
 #include "widgets.hh"
 #include "monitor.hh"
@@ -248,6 +250,11 @@ void ShowMainMenu()
             }
 
             ImGui::EndMenu();
+        }
+
+        if (ImGui::MenuItem("Stereoscopic Overlay", NULL, false,
+                            xemu_stereo_available())) {
+            StereoOverlayShow();
         }
 
         if (ImGui::BeginMenu("Debug"))

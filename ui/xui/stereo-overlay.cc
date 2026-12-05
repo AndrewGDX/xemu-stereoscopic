@@ -131,6 +131,13 @@ bool StereoOverlayOpen()
     return is_open;
 }
 
+void StereoOverlayShow()
+{
+    if (!is_open) {
+        toggle_overlay(CloseControl::None);
+    }
+}
+
 bool StereoOverlayProcessEvent(const SDL_Event *event)
 {
     if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat &&

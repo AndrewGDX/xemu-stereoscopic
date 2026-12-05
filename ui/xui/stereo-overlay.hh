@@ -13,3 +13,4 @@ void StereoPopupRender(void (*render)(ImDrawData *), ImDrawData *source,
 void StereoOverlayRender(void (*render)(ImDrawData *));
 void StereoOverlayShutdown();
 bool StereoOverlayOpen();
+void StereoOverlayShow();
